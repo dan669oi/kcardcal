@@ -16,7 +16,7 @@ A lightweight, native **KDE Plasma 6 (Kirigami / PySide6)** client for **Apple i
 ## Installation (Soplos Linux / Debian Testing / KDE Plasma 6)
 
 ### Option 1: `.deb` Package (Recommended)
-Download `kcardcal_1.0.3_all.deb` from the [Releases](https://github.com) page and install it:
+Download `kcardcal_1.0.3_all.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases/tag/v1.0.3) page and install it:
 ```bash
 sudo apt install ./kcardcal_1.0.3_all.deb
 ```
