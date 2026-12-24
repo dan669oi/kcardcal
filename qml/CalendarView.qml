@@ -61,14 +61,23 @@ Rectangle {
         return p.length === 3 ? (parseInt(p[2], 10) + ". " + parseInt(p[1], 10) + ". " + p[0]) : iso;
     }
 
-    function eventsForDay(dayIdx) {
+    function eventsForDay(dayIdx, wantAllDay) {
         var target = isoDate(dayDate(dayIdx));
         var res = new Array();
         var all = backend.events;
         for (var i = 0; i < all.length; i++) {
-            if (all[i].dateIso === target) res.push(all[i]);
+            if (all[i].dateIso === target && Boolean(all[i].allDay) === wantAllDay) res.push(all[i]);
         }
         return res;
+    }
+
+    function maxAllDayInWeek() {
+        var m = 0;
+        for (var d = 0; d < 7; d++) {
+            var c = eventsForDay(d, true).length;
+            if (c > m) m = c;
+        }
+        return m;
     }
 
     function selectNew(dateStr, timeStr) {
@@ -237,9 +246,41 @@ Rectangle {
             }
         }
 
+        Item {
+            id: allDayBar
+            property int trigger: root.weekOffset + backend.events.length
+            property int maxRows: trigger >= 0 ? root.maxAllDayInWeek() : 0
+            visible: maxRows > 0
+            anchors.top: daysHeader.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: maxRows > 0 ? (maxRows * 22 + 6) : 0
+            Repeater {
+                model: 7
+                delegate: Column {
+                    property int dIdx: index
+                    x: root.dayColX(dIdx, allDayBar.width) + 2
+                    width: root.dayColWidth(dIdx, allDayBar.width) - 4
+                    y: 3
+                    spacing: 2
+                    Repeater {
+                        model: allDayBar.trigger >= 0 ? root.eventsForDay(dIdx, true) : new Array()
+                        delegate: Rectangle {
+                            width: parent.width; height: 20; radius: 4
+                            color: Qt.rgba(Qt.color(modelData.color).r, Qt.color(modelData.color).g, Qt.color(modelData.color).b, 0.36)
+                            border.color: modelData.color; border.width: 1
+                            Rectangle { width: 4; height: parent.height; radius: 2; color: modelData.color }
+                            Controls.Label { anchors.fill: parent; anchors.leftMargin: 7; anchors.rightMargin: 4; verticalAlignment: Text.AlignVCenter; text: modelData.summary; font.bold: true; font.pointSize: 8; elide: Text.ElideRight }
+                            MouseArea { anchors.fill: parent; onClicked: root.selectEvent(modelData) }
+                        }
+                    }
+                }
+            }
+        }
+
         Kirigami.Separator {
             id: headerSep
-            anchors.top: daysHeader.bottom
+            anchors.top: allDayBar.bottom
             anchors.left: parent.left
             anchors.right: parent.right
         }
@@ -304,7 +345,7 @@ Rectangle {
                         }
 
                         Repeater {
-                            model: dayCol.refreshTrigger >= 0 ? root.eventsForDay(dayCol.dayIndex) : new Array()
+                            model: dayCol.refreshTrigger >= 0 ? root.eventsForDay(dayCol.dayIndex, false) : new Array()
                             delegate: Rectangle {
                                 x: 2
                                 width: dayCol.width - 4

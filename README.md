@@ -10,15 +10,15 @@ A lightweight, native **KDE Plasma 6 (Kirigami / PySide6)** client for **Apple i
 * **Two Independent Windows:** `kcardcal --mode contacts` and `kcardcal --mode calendar` designed to sit side-by-side.
 * **Native KDE Plasma 6 Integration:** Wayland HiDPI scaling, full **Global Menu** support, and adaptive Kirigami theming.
 * **Contacts:** Full support for Apple iCloud lists/groups (`X-ADDRESSBOOKSERVER-KIND:group`), fast search across 2,000+ contacts, inline vCard editing, and **one-click calling via `kdeconnect-cli`**.
-* **Calendar:** Weekly time grid with a live current-time indicator, color-coded calendars, and an integrated side inspector for quick event creation and editing.
+* **Calendar:** Weekly time grid with a live current-time indicator, color-coded calendars, recurring events (RRULE/EXDATE), a dedicated top bar for all-day events, and an integrated side inspector for quick event creation and editing.
 * **100% Offline Capable:** Reads and writes directly to local `.vcf` / `.ics` files; `vdirsyncer` syncs changes every 5 minutes and immediately on save.
 
 ## Installation (Soplos Linux / Debian Testing / KDE Plasma 6)
 
 ### Option 1: `.deb` Package (Recommended)
-Download `kcardcal_1.0.3_all.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases/tag/v1.0.3) page and install it:
+Download `kcardcal_1.0.4_all.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases/tag/v1.0.4) page and install it:
 ```bash
-sudo apt install ./kcardcal_1.0.3_all.deb
+sudo apt install ./kcardcal_1.0.4_all.deb
 ```
 
 ### Option 2: From Source

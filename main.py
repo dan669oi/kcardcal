@@ -225,17 +225,17 @@ class Backend(QObject):
             meta_list.append(info)
         self._calendars_meta = meta_list
         self.calendarsMetaChanged.emit()
-        from datetime import timezone
+        from datetime import timezone, date
+        from dateutil.rrule import rrulestr
+        now_y = datetime.now().year
+        win_start, win_end = datetime(now_y - 1, 1, 1), datetime(now_y + 1, 12, 31, 23, 59, 59)
         def _pdt(raw):
             val = raw.split(":", 1)[-1].strip()
             if len(val) == 8 and val.isdigit():
                 return datetime.strptime(val, "%Y%m%d").date(), True
             utc = val.endswith("Z")
-            clean = val.rstrip("Z")[:15]
-            dt = datetime.strptime(clean, "%Y%m%dT%H%M%S")
-            if utc:
-                dt = dt.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
-            return dt, False
+            dt = datetime.strptime(val.rstrip("Z")[:15], "%Y%m%dT%H%M%S")
+            return (dt.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None) if utc else dt), False
         def _unesc(v):
             return v.replace("\\n", "\n").replace("\\,", ",").replace("\\;", ";")
         ev_list = list()
@@ -244,30 +244,47 @@ class Backend(QObject):
                 raw = ics_path.read_text(encoding="utf-8", errors="ignore").replace("\r\n ", "").replace("\n ", "")
                 cal_id = ics_path.parent.name
                 c_info = meta_map.get(cal_id, {"name": cal_id, "color": "#2ecc71"})
-                in_ev, flds = False, {}
+                in_ev, flds, ex_dates = False, {}, set()
                 for line in raw.splitlines():
-                    if line == "BEGIN:VEVENT": in_ev, flds = True, {}
+                    if line == "BEGIN:VEVENT": in_ev, flds, ex_dates = True, {}, set()
                     elif line == "END:VEVENT" and in_ev:
                         in_ev = False
                         if "DTSTART" not in flds: continue
                         dtstart, all_day = _pdt(flds["DTSTART"])
                         dtend, _ = _pdt(flds["DTEND"]) if "DTEND" in flds else (dtstart, all_day)
-                        if all_day:
-                            d_iso, s_hm, e_hm, s_h, dur_h = dtstart.strftime("%Y-%m-%d"), "00:00", "23:59", 0.0, 1.0
-                        else:
-                            d_iso, s_hm = dtstart.strftime("%Y-%m-%d"), dtstart.strftime("%H:%M")
-                            e_hm = dtend.strftime("%H:%M") if isinstance(dtend, datetime) else s_hm
-                            s_h = dtstart.hour + dtstart.minute / 60.0
-                            dur_h = max(0.5, (dtend - dtstart).total_seconds() / 3600.0 if isinstance(dtend, datetime) else 1.0)
-                        ev_list.append({"file": str(ics_path), "calId": cal_id, "calName": c_info["name"], "color": c_info["color"], "summary": _unesc(flds.get("SUMMARY", self.tr["untitled_event"])), "dateIso": d_iso, "startHm": s_hm, "endHm": e_hm, "startHour": s_h, "durationH": dur_h, "allDay": all_day, "description": _unesc(flds.get("DESCRIPTION", "")), "location": _unesc(flds.get("LOCATION", ""))})
+                        base_dt = datetime.combine(dtstart, datetime.min.time()) if all_day else dtstart
+                        delta = (datetime.combine(dtend, datetime.min.time()) - base_dt) if all_day else (dtend - base_dt)
+                        occs = [base_dt]
+                        if "RRULE" in flds:
+                            try:
+                                rule = rrulestr(flds["RRULE"], dtstart=base_dt, ignoretz=True)
+                                occs = [o for o in rule.between(win_start, win_end, inc=True) if o.date() not in ex_dates]
+                            except Exception:
+                                occs = [base_dt]
+                        for occ in occs:
+                            occ_end = occ + delta
+                            if all_day:
+                                d_iso, s_hm, e_hm, s_h, dur_h = occ.strftime("%Y-%m-%d"), "00:00", "23:59", 0.0, 1.0
+                            else:
+                                d_iso, s_hm, e_hm = occ.strftime("%Y-%m-%d"), occ.strftime("%H:%M"), occ_end.strftime("%H:%M")
+                                s_h = occ.hour + occ.minute / 60.0
+                                dur_h = max(0.5, delta.total_seconds() / 3600.0)
+                            ev_list.append({"file": str(ics_path), "calId": cal_id, "calName": c_info["name"], "color": c_info["color"], "summary": _unesc(flds.get("SUMMARY", self.tr["untitled_event"])), "dateIso": d_iso, "startHm": s_hm, "endHm": e_hm, "startHour": s_h, "durationH": dur_h, "allDay": all_day, "description": _unesc(flds.get("DESCRIPTION", "")), "location": _unesc(flds.get("LOCATION", ""))})
                     elif in_ev and ":" in line:
                         k, v = line.split(":", 1)
-                        flds[k.split(";", 1)[0]] = v
+                        k0 = k.split(";", 1)[0]
+                        if k0 == "EXDATE":
+                            for part in v.split(","):
+                                ed, _ = _pdt(part)
+                                ex_dates.add(ed.date() if isinstance(ed, datetime) else ed)
+                        else:
+                            flds[k0] = v
             except Exception:
                 continue
         ev_list.sort(key=lambda x: (x["dateIso"], x["startHm"]))
         self._events = ev_list
         self.eventsChanged.emit()
+
     @Slot(str, str, str, str, str, str, str, str)
     def saveEvent(self, file_path, cal_id, summary, date_str, time_str, duration_mins, location, desc):
         try:
