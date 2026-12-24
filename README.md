@@ -1,0 +1,40 @@
+# KCardCal
+
+A lightweight, native **KDE Plasma 6 (Kirigami / PySide6)** client for **Apple iCloud** and standard **CardDAV / CalDAV** servers (Nextcloud, Radicale, Baïkal, etc.). Built from scratch to work directly on top of local `.vcf` and `.ics` files synchronized via `vdirsyncer` — **100% free of Akonadi and MariaDB**.
+
+## Key Features
+* **Minimal Memory Footprint:** ~180 MB RAM per window when active, and **0 MB** when closed (no background database daemons).
+* **Multi-Language UI (English / Español / Čeština):** Automatic system locale detection plus an instant runtime language switcher in the Global Menu (`View -> Language`).
+* **Two Independent Windows:** `kcardcal --mode contacts` and `kcardcal --mode calendar` designed to sit side-by-side.
+* **Native KDE Plasma 6 Integration:** Wayland HiDPI scaling, full **Global Menu** support, and adaptive Kirigami theming.
+* **Contacts:** Full support for Apple iCloud lists/groups (`X-ADDRESSBOOKSERVER-KIND:group`), fast search across 2,000+ contacts, inline vCard editing, and **one-click calling via `kdeconnect-cli`**.
+* **Calendar:** Weekly time grid with a live current-time indicator, color-coded calendars, and an integrated side inspector for quick event creation and editing.
+* **100% Offline Capable:** Reads and writes directly to local `.vcf` / `.ics` files; `vdirsyncer` syncs changes every 5 minutes and immediately on save.
+
+## Installation (Soplos Linux / Debian Testing / KDE Plasma 6)
+
+### Option 1: `.deb` Package (Recommended)
+Download `kcardcal_1.0.3_all.deb` from the [Releases](https://github.com) page and install it:
+```bash
+sudo apt install ./kcardcal_1.0.3_all.deb
+```
+
+### Option 2: From Source
+```bash
+git clone https://github.com
+cd kcardcal
+./install.sh
+```
+
+## First-Time Setup (Apple iCloud)
+1. Generate an **App-Specific Password** at [https://apple.com](https://apple.com).
+2. Launch **KCardCal Contacts** or **KCardCal Calendar** from your Application Launcher.
+3. Enter your Apple ID email and the App-Specific Password in the built-in setup wizard.
+
+---
+
+## Español (Resumen)
+Cliente nativo y ultraligero para **KDE Plasma 6** compatible con **Apple iCloud** y servidores **CardDAV / CalDAV**, sin Akonadi ni MariaDB (~180 MB RAM por ventana, 0 MB en segundo plano). Incluye interfaz en **Español, Inglés y Checo**, asistente de configuración integrado y llamadas en un clic con **KDE Connect**.
+
+## Čeština (Přehled)
+Nativní a úsporný klient pro **KDE Plasma 6** pro **Apple iCloud** a **CardDAV / CalDAV** bez Akonadi a MariaDB (~180 MB RAM na okno, 0 MB na pozadí). Podporuje okamžité přepínání jazyků (**Čeština / English / Español**), Apple skupiny kontaktů a vytáčení jedním kliknutím přes **KDE Connect**.
