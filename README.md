@@ -2,6 +2,8 @@
 
 A lightweight, native **KDE Plasma 6 (Kirigami / PySide6)** client for **Apple iCloud** and standard **CardDAV / CalDAV** servers (Nextcloud, Radicale, Baïkal, etc.). Built from scratch to work directly on top of local `.vcf` and `.ics` files synchronized via `vdirsyncer` — **100% free of Akonadi and MariaDB**.
 
+![KCardCal on KDE Plasma 6](screenshot.png)
+
 ## Key Features
 * **Minimal Memory Footprint:** ~180 MB RAM per window when active, and **0 MB** when closed (no background database daemons).
 * **Multi-Language UI (English / Español / Čeština):** Automatic system locale detection plus an instant runtime language switcher in the Global Menu (`View -> Language`).
