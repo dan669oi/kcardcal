@@ -23,7 +23,7 @@ sudo apt install ./kcardcal_1.0.3_all.deb
 
 ### Option 2: From Source
 ```bash
-git clone https://github.com
+git clone https://github.com/dan669oi/kcardcal.git
 cd kcardcal
 ./install.sh
 ```
