@@ -29,7 +29,7 @@ cd kcardcal
 ```
 
 ## First-Time Setup (Apple iCloud)
-1. Generate an **App-Specific Password** at [https://accountabout:sanitized](https://accountabout:sanitized).
+1. Generate an **App-Specific Password** at [https://account.apple.com/](https://account.apple.com/).
 2. Launch **KCardCal Contacts** or **KCardCal Calendar** from your Application Launcher.
 3. Enter your Apple ID email and the App-Specific Password in the built-in setup wizard.
 
