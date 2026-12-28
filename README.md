@@ -39,7 +39,7 @@ cd kcardcal
 
 Want to see your upcoming events directly inside the native KDE Plasma 6 Digital Clock calendar popup without running any background daemons?
 
-1. Download `kcardcal-plasma-plugin_1.0.0_amd64.deb` from the [Releases](https://github.com) page and install it:
+1. Download `kcardcal-plasma-plugin_1.0.0_amd64.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases) page and install it:
    ```bash
    sudo apt install ./kcardcal-plasma-plugin_1.0.0_amd64.deb
    ```
