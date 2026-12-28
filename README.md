@@ -35,6 +35,18 @@ cd kcardcal
 
 ---
 
+## Optional: KDE Plasma 6 Calendar Widget Plugin
+
+Want to see your upcoming events directly inside the native KDE Plasma 6 Digital Clock calendar popup without running any background daemons?
+
+1. Download `kcardcal-plasma-plugin_1.0.0_amd64.deb` from the [Releases](https://github.com) page and install it:
+   ```bash
+   sudo apt install ./kcardcal-plasma-plugin_1.0.0_amd64.deb
+   ```
+2. Restart Plasma Shell (`systemctl --user restart plasma-plasmashell.service`), right-click the **Digital Clock** in your panel → **Configure Digital Clock…** → **Calendar**, and enable **KCardCal Events**.
+
+---
+
 ## Español (Resumen)
 Cliente nativo y ultraligero para **KDE Plasma 6** compatible con **Apple iCloud** y servidores **CardDAV / CalDAV**, sin Akonadi ni MariaDB (~180 MB RAM por ventana, 0 MB en segundo plano). Incluye interfaz en **Español, Inglés y Checo**, asistente de configuración integrado y llamadas en un clic con **KDE Connect**.
 
