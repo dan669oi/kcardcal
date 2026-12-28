@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Description": "Shows events from local KCardCal / vdirsyncer (.ics) calendars",
+        "Description[cs]": "Zobrazuje události z lokálních kalendářů KCardCal / vdirsyncer (.ics)",
+        "Icon": "view-calendar",
+        "Name": "KCardCal Events",
+        "Name[cs]": "Události KCardCal"
+    }
+}
