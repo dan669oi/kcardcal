@@ -1,6 +1,6 @@
 # KCardCal
 
-A lightweight, native **KDE Plasma 6 (Kirigami / PySide6)** client for **Apple iCloud** and standard **CardDAV / CalDAV** servers (Nextcloud, Radicale, Baïkal, etc.). Built from scratch to work directly on top of local `.vcf` and `.ics` files synchronized via `vdirsyncer` — **100% free of Akonadi and MariaDB**.
+A lightweight, native **KDE Plasma 6 (Kirigami / PySide6)** client for **Apple iCloud**, **Google (Contacts & Calendar via OAuth2)**, and standard **CardDAV / CalDAV** servers (Nextcloud, Radicale, Baïkal, etc.). Built from scratch to work directly on top of local `.vcf` and `.ics` files synchronized via `vdirsyncer` — **100% free of Akonadi and MariaDB**.
 
 ![KCardCal on KDE Plasma 6](screenshot.png)
 
@@ -48,7 +48,7 @@ Want to see your upcoming events directly inside the native KDE Plasma 6 Digital
 ---
 
 ## Español (Resumen)
-Cliente nativo y ultraligero para **KDE Plasma 6** compatible con **Apple iCloud** y servidores **CardDAV / CalDAV**, sin Akonadi ni MariaDB (~180 MB RAM por ventana, 0 MB en segundo plano). Incluye interfaz en **Español, Inglés y Checo**, asistente de configuración integrado y llamadas en un clic con **KDE Connect**.
+Cliente nativo y ultraligero para **KDE Plasma 6** compatible con **Apple iCloud**, **Google (Contactos y Calendario OAuth2)** y servidores **CardDAV / CalDAV**, sin Akonadi ni MariaDB (~180 MB RAM por ventana, 0 MB en segundo plano). Incluye interfaz en **Español, Inglés y Checo**, asistente de configuración integrado y llamadas en un clic con **KDE Connect**.
 
 ## Čeština (Přehled)
-Nativní a úsporný klient pro **KDE Plasma 6** pro **Apple iCloud** a **CardDAV / CalDAV** bez Akonadi a MariaDB (~180 MB RAM na okno, 0 MB na pozadí). Podporuje okamžité přepínání jazyků (**Čeština / English / Español**), Apple skupiny kontaktů a vytáčení jedním kliknutím přes **KDE Connect**.
+Nativní a úsporný klient pro **KDE Plasma 6** pro **Apple iCloud**, **Google Kontakty a Kalendář (OAuth2)** a **CardDAV / CalDAV** bez Akonadi a MariaDB (~180 MB RAM na okno, 0 MB na pozadí). Podporuje okamžité přepínání jazyků (**Čeština / English / Español**), Apple skupiny kontaktů a vytáčení jedním kliknutím přes **KDE Connect**.
