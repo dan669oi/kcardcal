@@ -7,6 +7,7 @@ set(OpenGL_GL_PREFERENCE LEGACY)
 
 if(NOT TARGET OpenGL::GL)
     add_library(OpenGL::GL INTERFACE IMPORTED)
+    set(WrapOpenGL_FOUND TRUE)
 endif()
 
 find_package(ECM REQUIRED NO_MODULE)

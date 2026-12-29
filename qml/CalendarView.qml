@@ -19,23 +19,15 @@ Rectangle {
     property string selDuration: "60"
     property string selLocation: ""
     property string selDesc: ""
+    property string selExplicitColor: ""
     property bool inspectorOpen: false
 
-    function colWeight(idx) {
-        return idx >= 5 ? 0.58 : 1.0;
-    }
+    readonly property var quickSwatches: ["#2980b9", "#2ecc71", "#e67e22", "#e74c3c", "#1abc9c", "#f39c12", "#8e44ad", "#8d6e63"]
 
-    function dayColWidth(idx, totalW) {
-        var usable = totalW - 48;
-        var unit = usable / 6.16;
-        return unit * colWeight(idx);
-    }
+    function colWeight(idx) { return idx >= 5 ? 0.58 : 1.0; }
+    function dayColWidth(idx, totalW) { return ((totalW - 48) / 6.16) * colWeight(idx); }
+    function dayColX(idx, totalW) { var x = 48; for (var i = 0; i < idx; i++) x += dayColWidth(i, totalW); return x; }
 
-    function dayColX(idx, totalW) {
-        var x = 48;
-        for (var i = 0; i < idx; i++) x += dayColWidth(i, totalW);
-        return x;
-    }
     function getMonday(offset) {
         var d = new Date();
         var day = d.getDay();
@@ -45,15 +37,8 @@ Rectangle {
         return mon;
     }
 
-    function dayDate(dayIdx) {
-        var m = getMonday(weekOffset);
-        m.setDate(m.getDate() + dayIdx);
-        return m;
-    }
-
-    function isoDate(d) {
-        return Qt.formatDate(d, "yyyy-MM-dd");
-    }
+    function dayDate(dayIdx) { var m = getMonday(weekOffset); m.setDate(m.getDate() + dayIdx); return m; }
+    function isoDate(d) { return Qt.formatDate(d, "yyyy-MM-dd"); }
 
     function displayDateFromIso(iso) {
         if (backend.lang !== "cs") return iso;
@@ -73,51 +58,62 @@ Rectangle {
 
     function maxAllDayInWeek() {
         var m = 0;
-        for (var d = 0; d < 7; d++) {
-            var c = eventsForDay(d, true).length;
-            if (c > m) m = c;
-        }
+        for (var d = 0; d < 7; d++) { var c = eventsForDay(d, true).length; if (c > m) m = c; }
         return m;
+    }
+
+    function openTarget(targetDateIso, targetUid) {
+        if (targetDateIso && targetDateIso.length === 10) {
+            var p = targetDateIso.split("-");
+            var td = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10));
+            var tDay = td.getDay();
+            var tMon = new Date(td.getFullYear(), td.getMonth(), td.getDate() - tDay + (tDay === 0 ? -6 : 1));
+            var curMon = getMonday(0);
+            var diffWeeks = Math.round((tMon.getTime() - curMon.getTime()) / (7 * 86400000));
+            root.weekOffset = diffWeeks;
+        }
+        var all = backend.events;
+        for (var i = 0; i < all.length; i++) {
+            if ((targetUid && all[i].uid === targetUid && (!targetDateIso || all[i].dateIso === targetDateIso)) ||
+                (!targetUid && targetDateIso && all[i].dateIso === targetDateIso)) {
+                selectEvent(all[i]);
+                break;
+            }
+        }
     }
 
     function selectNew(dateStr, timeStr) {
         selFile = "";
         selCalId = backend.calendarsMeta.length > 0 ? backend.calendarsMeta[0].id : "home";
-        selSummary = "";
-        selDate = displayDateFromIso(dateStr);
-        selTime = timeStr;
-        selDuration = "60";
-        selLocation = "";
-        selDesc = "";
+        selSummary = ""; selDate = displayDateFromIso(dateStr); selTime = timeStr;
+        selDuration = "60"; selLocation = ""; selDesc = ""; selExplicitColor = "";
         inspectorOpen = true;
         calSelect.currentIndex = Math.max(0, calSelect.indexOfValue(selCalId));
     }
 
     function selectEvent(ev) {
-        selFile = ev.file;
-        selCalId = ev.calId;
-        selSummary = ev.summary;
-        selDate = displayDateFromIso(ev.dateIso);
-        selTime = ev.startHm;
+        selFile = ev.file; selCalId = ev.calId; selSummary = ev.summary;
+        selDate = displayDateFromIso(ev.dateIso); selTime = ev.startHm;
         selDuration = String(Math.round(ev.durationH * 60));
-        selLocation = ev.location;
-        selDesc = ev.description;
+        selLocation = ev.location; selDesc = ev.description;
+        selExplicitColor = ev.explicitColor || "";
         inspectorOpen = true;
         calSelect.currentIndex = Math.max(0, calSelect.indexOfValue(selCalId));
     }
+
     Rectangle {
         id: inspectorPanel
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.right: parent.right
-        width: root.inspectorOpen ? 290 : 0
+        width: root.inspectorOpen ? 305 : 0
         visible: root.inspectorOpen
         color: Qt.rgba(0, 0, 0, 0.18)
 
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 14
-            spacing: 8
+            spacing: 7
 
             RowLayout {
                 Layout.fillWidth: true
@@ -128,28 +124,104 @@ Rectangle {
             Controls.Label { text: backend.tr.lbl_event; opacity: 0.65; font.pointSize: 8 }
             Controls.ScrollView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 146
+                Layout.preferredHeight: 96
                 Controls.TextArea {
                     id: sumField
                     placeholderText: backend.tr.ph_event_title
                     text: root.selSummary
                     font.bold: true
-                    wrapMode: TextEdit.Wrap
+                    wrapMode: TextEdit.Wrap; Kirigami.SpellCheck.enabled: false
                 }
             }
 
-            Controls.ComboBox { id: calSelect; Layout.fillWidth: true; model: backend.calendarsMeta; textRole: "name"; valueRole: "id" }
+            Controls.Label { text: backend.tr.lbl_calendar; opacity: 0.65; font.pointSize: 8 }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Controls.ComboBox {
+                    id: calSelect
+                    Layout.fillWidth: true
+                    model: backend.calendarsMeta
+                    textRole: "name"
+                    valueRole: "id"
+
+                    
+                    Rectangle {
+                        anchors.right: parent.right; anchors.rightMargin: 28; anchors.verticalCenter: parent.verticalCenter
+                        width: 12; height: 12; radius: 6
+                        color: (calSelect.currentIndex >= 0 && backend.calendarsMeta[calSelect.currentIndex]) ? backend.calendarsMeta[calSelect.currentIndex].color : "#2980b9"
+                    }
+
+                    delegate: Controls.ItemDelegate {
+                        width: calSelect.width
+                        highlighted: calSelect.highlightedIndex === index
+                        contentItem: RowLayout {
+                            spacing: 8
+                            Rectangle { width: 12; height: 12; radius: 6; color: modelData.color }
+                            Controls.Label { Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
+                        }
+                    }
+                }
+
+                Controls.ToolButton {
+                    icon.name: "color-picker"
+                    onClicked: calColorPopup.open()
+                    Controls.Popup {
+                        id: calColorPopup
+                        y: parent.height + 4
+                        x: -170
+                        padding: 8
+                        Row {
+                            spacing: 6
+                            Repeater {
+                                model: root.quickSwatches
+                                delegate: Rectangle {
+                                    width: 20; height: 20; radius: 10
+                                    color: modelData
+                                    border.color: "white"; border.width: 1
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
+                                            if (calSelect.currentValue) backend.setCalendarColor(calSelect.currentValue, modelData);
+                                            calColorPopup.close();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Controls.Label { text: backend.tr.lbl_event_color; opacity: 0.65; font.pointSize: 8 }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 5
+                Rectangle {
+                    width: 20; height: 20; radius: 10
+                    color: "transparent"
+                    border.color: root.selExplicitColor === "" ? Kirigami.Theme.highlightColor : Qt.rgba(0.5, 0.5, 0.5, 0.6)
+                    border.width: root.selExplicitColor === "" ? 2 : 1
+                    Controls.Label { anchors.centerIn: parent; text: "A"; font.pointSize: 7; font.bold: true }
+                    MouseArea { anchors.fill: parent; onClicked: root.selExplicitColor = "" }
+                }
+                Repeater {
+                    model: root.quickSwatches
+                    delegate: Rectangle {
+                        width: 20; height: 20; radius: 10
+                        color: modelData
+                        border.color: root.selExplicitColor.toLowerCase() === modelData.toLowerCase() ? "white" : "transparent"
+                        border.width: 2
+                        MouseArea { anchors.fill: parent; onClicked: root.selExplicitColor = modelData }
+                    }
+                }
+            }
 
             Controls.Label { text: backend.tr.lbl_location; opacity: 0.65; font.pointSize: 8 }
             Controls.ScrollView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 64
-                Controls.TextArea {
-                    id: locField
-                    placeholderText: backend.tr.ph_location
-                    text: root.selLocation
-                    wrapMode: TextEdit.Wrap
-                }
+                Layout.fillWidth: true; Layout.preferredHeight: 58
+                Controls.TextArea { id: locField; placeholderText: backend.tr.ph_location; text: root.selLocation; wrapMode: TextEdit.Wrap; Kirigami.SpellCheck.enabled: false }
             }
 
             RowLayout {
@@ -161,14 +233,8 @@ Rectangle {
 
             Controls.Label { text: backend.tr.lbl_notes; opacity: 0.65; font.pointSize: 8 }
             Controls.ScrollView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 152
-                Controls.TextArea {
-                    id: descField
-                    placeholderText: backend.tr.lbl_notes
-                    text: root.selDesc
-                    wrapMode: TextEdit.Wrap
-                }
+                Layout.fillWidth: true; Layout.preferredHeight: 118
+                Controls.TextArea { id: descField; placeholderText: backend.tr.lbl_notes; text: root.selDesc; wrapMode: TextEdit.Wrap; Kirigami.SpellCheck.enabled: false }
             }
 
             Item { Layout.fillHeight: true }
@@ -181,7 +247,7 @@ Rectangle {
                     icon.name: "document-save"; text: backend.tr.btn_save; highlighted: true
                     onClicked: {
                         if (sumField.text.trim() !== "") {
-                            backend.saveEvent(root.selFile, calSelect.currentValue, sumField.text, dateField.text, timeField.text, durField.text, locField.text, descField.text);
+                            backend.saveEvent(root.selFile, calSelect.currentValue, sumField.text, dateField.text, timeField.text, durField.text, locField.text, descField.text, root.selExplicitColor);
                             root.inspectorOpen = false;
                         }
                     }
@@ -189,6 +255,7 @@ Rectangle {
             }
         }
     }
+
     Item {
         id: mainArea
         anchors.top: parent.top
@@ -198,19 +265,10 @@ Rectangle {
 
         Controls.ToolBar {
             id: topBar
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 44
+            anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; height: 44
             RowLayout {
-                anchors.fill: parent
-                anchors.margins: 6
-                Controls.Label {
-                    text: backend.tr.months[root.dayDate(0).getMonth()] + " " + root.dayDate(0).getFullYear()
-                    font.bold: true
-                    font.pointSize: 13
-                    Layout.leftMargin: 6
-                }
+                anchors.fill: parent; anchors.margins: 6
+                Controls.Label { text: backend.tr.months[root.dayDate(0).getMonth()] + " " + root.dayDate(0).getFullYear(); font.bold: true; font.pointSize: 13; Layout.leftMargin: 6 }
                 Item { Layout.fillWidth: true }
                 Controls.Button { icon.name: "list-add"; text: backend.tr.new_event; onClicked: root.selectNew(root.isoDate(new Date()), "10:00") }
                 Controls.Button { icon.name: "go-previous"; onClicked: root.weekOffset-- }
@@ -221,23 +279,16 @@ Rectangle {
 
         Item {
             id: daysHeader
-            anchors.top: topBar.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 36
+            anchors.top: topBar.bottom; anchors.left: parent.left; anchors.right: parent.right; height: 36
             Repeater {
                 model: backend.tr.days_short
                 delegate: Item {
-                    x: root.dayColX(index, daysHeader.width)
-                    width: root.dayColWidth(index, daysHeader.width)
-                    height: 36
+                    x: root.dayColX(index, daysHeader.width); width: root.dayColWidth(index, daysHeader.width); height: 36
                     property bool isToday: root.isoDate(root.dayDate(index)) === root.isoDate(new Date())
                     Row {
-                        anchors.centerIn: parent
-                        spacing: 2
+                        anchors.centerIn: parent; spacing: 2
                         Rectangle {
-                            width: 22; height: 22; radius: 12
-                            color: isToday ? "#e74c3c" : "transparent"
+                            width: 22; height: 22; radius: 12; color: isToday ? "#e74c3c" : "transparent"
                             Controls.Label { anchors.centerIn: parent; text: Qt.formatDate(root.dayDate(index), backend.lang === "cs" ? "d." : "d"); font.bold: isToday; color: isToday ? "white" : Kirigami.Theme.textColor }
                         }
                         Controls.Label { anchors.verticalCenter: parent.verticalCenter; text: modelData; opacity: isToday ? 1.0 : 0.7; font.bold: isToday }
@@ -251,18 +302,13 @@ Rectangle {
             property int trigger: root.weekOffset + backend.events.length
             property int maxRows: trigger >= 0 ? root.maxAllDayInWeek() : 0
             visible: maxRows > 0
-            anchors.top: daysHeader.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
+            anchors.top: daysHeader.bottom; anchors.left: parent.left; anchors.right: parent.right
             height: maxRows > 0 ? (maxRows * 22 + 6) : 0
             Repeater {
                 model: 7
                 delegate: Column {
                     property int dIdx: index
-                    x: root.dayColX(dIdx, allDayBar.width) + 2
-                    width: root.dayColWidth(dIdx, allDayBar.width) - 4
-                    y: 3
-                    spacing: 2
+                    x: root.dayColX(dIdx, allDayBar.width) + 2; width: root.dayColWidth(dIdx, allDayBar.width) - 4; y: 3; spacing: 2
                     Repeater {
                         model: allDayBar.trigger >= 0 ? root.eventsForDay(dIdx, true) : new Array()
                         delegate: Rectangle {
@@ -278,105 +324,61 @@ Rectangle {
             }
         }
 
-        Kirigami.Separator {
-            id: headerSep
-            anchors.top: allDayBar.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-        }
+        Kirigami.Separator { id: headerSep; anchors.top: allDayBar.bottom; anchors.left: parent.left; anchors.right: parent.right }
 
         Flickable {
             id: gridFlick
-            anchors.top: headerSep.bottom
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            contentWidth: width
-            contentHeight: (root.endHourGrid - root.startHourGrid) * root.hourHeight
-            clip: true
+            anchors.top: headerSep.bottom; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
+            contentWidth: width; contentHeight: (root.endHourGrid - root.startHourGrid) * root.hourHeight; clip: true
             Controls.ScrollBar.vertical: Controls.ScrollBar {}
 
             Item {
-                width: gridFlick.width
-                height: gridFlick.contentHeight
-
+                width: gridFlick.width; height: gridFlick.contentHeight
                 Column {
-                    width: 48
-                    height: parent.height
+                    width: 48; height: parent.height
                     Repeater {
                         model: root.endHourGrid - root.startHourGrid
-                        delegate: Item {
-                            width: 48; height: root.hourHeight
-                            Controls.Label { anchors.right: parent.right; anchors.rightMargin: 8; y: -7; text: (root.startHourGrid + index) + ":00"; font.pointSize: 8; opacity: 0.55 }
-                        }
+                        delegate: Item { width: 48; height: root.hourHeight; Controls.Label { anchors.right: parent.right; anchors.rightMargin: 8; y: -7; text: (root.startHourGrid + index) + ":00"; font.pointSize: 8; opacity: 0.55 } }
                     }
                 }
-
                 Repeater {
                     model: 7
                     delegate: Item {
                         id: dayCol
                         property int dayIndex: index
                         property int refreshTrigger: root.weekOffset + backend.events.length
-                        x: root.dayColX(dayIndex, gridFlick.width)
-                        width: root.dayColWidth(dayIndex, gridFlick.width)
-                        height: gridFlick.contentHeight
-
+                        x: root.dayColX(dayIndex, gridFlick.width); width: root.dayColWidth(dayIndex, gridFlick.width); height: gridFlick.contentHeight
                         Column {
                             anchors.fill: parent
                             Repeater {
                                 model: root.endHourGrid - root.startHourGrid
                                 delegate: Rectangle {
-                                    width: dayCol.width
-                                    height: root.hourHeight
+                                    width: dayCol.width; height: root.hourHeight
                                     color: dayCol.dayIndex >= 5 ? Qt.rgba(0.5, 0.5, 0.5, 0.06) : "transparent"
-                                    border.color: Qt.rgba(0.5, 0.5, 0.5, 0.16)
-                                    border.width: 1
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        onClicked: {
-                                            var h = root.startHourGrid + index;
-                                            var hStr = (h < 10 ? "0" : "") + h + ":00";
-                                            root.selectNew(root.isoDate(root.dayDate(dayCol.dayIndex)), hStr);
-                                        }
-                                    }
+                                    border.color: Qt.rgba(0.5, 0.5, 0.5, 0.16); border.width: 1
+                                    MouseArea { anchors.fill: parent; onClicked: { var h = root.startHourGrid + index; root.selectNew(root.isoDate(root.dayDate(dayCol.dayIndex)), (h < 10 ? "0" : "") + h + ":00"); } }
                                 }
                             }
                         }
-
                         Repeater {
                             model: dayCol.refreshTrigger >= 0 ? root.eventsForDay(dayCol.dayIndex, false) : new Array()
                             delegate: Rectangle {
-                                x: 2
-                                width: dayCol.width - 4
+                                x: 2; width: dayCol.width - 4
                                 y: modelData.allDay ? 2 : Math.max(0, (modelData.startHour - root.startHourGrid) * root.hourHeight)
-                                height: modelData.allDay ? 24 : Math.max(28, modelData.durationH * root.hourHeight - 2)
-                                radius: 4
+                                height: modelData.allDay ? 24 : Math.max(28, modelData.durationH * root.hourHeight - 2); radius: 4
                                 color: Qt.rgba(Qt.color(modelData.color).r, Qt.color(modelData.color).g, Qt.color(modelData.color).b, 0.34)
-                                border.color: modelData.color
-                                border.width: 1
+                                border.color: modelData.color; border.width: 1
                                 Rectangle { width: 4; height: parent.height; radius: 2; color: modelData.color }
-                                Controls.Label {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 8; anchors.rightMargin: 4; anchors.topMargin: 3
-                                    text: modelData.summary + (modelData.allDay ? "" : "\n" + modelData.startHm + "–" + modelData.endHm)
-                                    font.bold: true; font.pointSize: 8; wrapMode: Text.WordWrap; elide: Text.ElideRight
-                                }
+                                Controls.Label { anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 4; anchors.topMargin: 3; text: modelData.summary + (modelData.allDay ? "" : "\n" + modelData.startHm + "–" + modelData.endHm); font.bold: true; font.pointSize: 8; wrapMode: Text.WordWrap; elide: Text.ElideRight }
                                 MouseArea { anchors.fill: parent; onClicked: root.selectEvent(modelData) }
                             }
                         }
                     }
                 }
-
                 Rectangle {
-                    property var now: new Date()
-                    property real nowHour: now.getHours() + now.getMinutes() / 60.0
+                    property var now: new Date(); property real nowHour: now.getHours() + now.getMinutes() / 60.0
                     visible: root.weekOffset === 0 && nowHour >= root.startHourGrid && nowHour <= root.endHourGrid
-                    x: 48
-                    width: parent.width - 48
-                    y: (nowHour - root.startHourGrid) * root.hourHeight
-                    height: 2
-                    color: "#e74c3c"
+                    x: 48; width: parent.width - 48; y: (nowHour - root.startHourGrid) * root.hourHeight; height: 2; color: "#e74c3c"
                     Rectangle { width: 8; height: 8; radius: 4; color: "#e74c3c"; x: -4; y: -3 }
                 }
             }

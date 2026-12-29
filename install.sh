@@ -32,8 +32,9 @@ Name=KCardCal Calendar
 Name[cs]=KCardCal Kalendář
 Name[es]=KCardCal Calendario
 Comment=Lightweight CalDAV / iCloud calendar for KDE Plasma 6 without Akonadi
-Exec=/usr/local/bin/kcardcal --mode calendar
-Icon=korganizer
+Exec=/usr/local/bin/kcardcal --mode calendar %u
+Icon=office-calendar
+MimeType=x-scheme-handler/kcardcal;text/calendar;application/ics;
 Terminal=false
 Type=Application
 Categories=Office;Calendar;Qt;KDE;
@@ -65,6 +66,8 @@ UNIT
 
 systemctl --user daemon-reload
 systemctl --user enable --now vdirsyncer.timer
+update-desktop-database ~/.local/share/applications 2>/dev/null || true
+xdg-mime default kcardcal-calendar.desktop x-scheme-handler/kcardcal
 kbuildsycoca6
 
 echo "=== Done! Launch 'KCardCal Contacts' or 'KCardCal Calendar' from your Application Launcher. ==="

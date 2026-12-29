@@ -3,8 +3,31 @@ from pathlib import Path
 from locales import STRINGS
 
 LOCALE_MAP = {"cs": "cs_CZ.UTF-8", "es": "es_ES.UTF-8", "en": "en_US.UTF-8"}
-PALETTE = ["#3daee9", "#2ecc71", "#e67e22", "#9b59b6", "#e74c3c", "#1abc9c", "#f39c12"]
+PALETTE = ["#2980b9", "#27ae60", "#d35400", "#16a085", "#c0392b", "#2c3e50", "#f39c12"]
 PHONE_RE = re.compile(r"^[\+\*\d\s\-\(\)#]+$")
+
+NAMED_COLORS = {
+    "red": "#e74c3c", "crimson": "#dc143c", "coral": "#ff7f50", "orange": "#e67e22",
+    "gold": "#f1c40f", "yellow": "#f1c40f", "green": "#2ecc71", "lime": "#2ecc71",
+    "emerald": "#2ecc71", "teal": "#1abc9c", "cyan": "#00bcd4", "turquoise": "#1abc9c",
+    "blue": "#3498db", "royalblue": "#4169e1", "navy": "#2c3e50", "indigo": "#5c6bc0",
+    "purple": "#8e44ad", "violet": "#9b59b6", "magenta": "#e91e63", "pink": "#fd79a8",
+    "brown": "#8d6e63", "gray": "#7f8c8d", "grey": "#7f8c8d"
+}
+
+def normalize_color(raw_color, fallback=""):
+    if not raw_color:
+        return fallback
+    c = raw_color.strip().strip('"').strip("'").lower()
+    if c in NAMED_COLORS:
+        return NAMED_COLORS[c]
+    if c.startswith("#"):
+        hex_part = c[1:]
+        if len(hex_part) == 3 and all(ch in "0123456789abcdef" for ch in hex_part):
+            return "#" + "".join(ch * 2 for ch in hex_part)
+        if len(hex_part) >= 6 and all(ch in "0123456789abcdef" for ch in hex_part[:6]):
+            return "#" + hex_part[:6]
+    return fallback
 
 def set_sort_locale(lang):
     try:
@@ -46,6 +69,7 @@ def parse_all_contacts(contacts_dir: Path, last_first=True, lang="en"):
         else:
             raw_cards.append((vcf_path, lines))
     return _build_contact_items(raw_cards, groups, uid_to_groups, last_first, lang)
+
 def _build_contact_items(raw_cards, groups, uid_to_groups, last_first, lang):
     tr = STRINGS.get(lang, STRINGS["en"])
     items = []

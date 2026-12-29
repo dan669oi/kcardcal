@@ -2,3 +2,4 @@ __pycache__/
 *.py[cod]
 *.deb
 .DS_Store
+plasma-plugin/build/

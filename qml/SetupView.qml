@@ -26,14 +26,23 @@ Rectangle {
             id: provBox
             Layout.fillWidth: true
             enabled: !root.busy
-            model: [backend.tr.setup_prov_icloud, backend.tr.setup_prov_custom]
+            model: [backend.tr.setup_prov_icloud, backend.tr.setup_prov_google, backend.tr.setup_prov_custom]
+        }
+
+        Controls.Label {
+            visible: provBox.currentIndex === 1
+            text: backend.tr.setup_google_hint
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
+            font.pointSize: 9
+            opacity: 0.85
         }
 
         Controls.TextField {
             id: urlField
             Layout.fillWidth: true
             enabled: !root.busy
-            visible: provBox.currentIndex === 1
+            visible: provBox.currentIndex === 2
             placeholderText: backend.tr.setup_ph_url
         }
 
@@ -41,8 +50,9 @@ Rectangle {
             id: emailField
             Layout.fillWidth: true
             enabled: !root.busy
-            placeholderText: backend.tr.setup_ph_email
+            placeholderText: provBox.currentIndex === 1 ? backend.tr.setup_ph_google_id : backend.tr.setup_ph_email
         }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
@@ -51,7 +61,7 @@ Rectangle {
                 Layout.fillWidth: true
                 enabled: !root.busy
                 echoMode: showPassBtn.checked ? TextInput.Normal : TextInput.Password
-                placeholderText: backend.tr.setup_ph_pass
+                placeholderText: provBox.currentIndex === 1 ? backend.tr.setup_ph_google_secret : backend.tr.setup_ph_pass
             }
             Controls.ToolButton {
                 id: showPassBtn
@@ -97,7 +107,8 @@ Rectangle {
                     if (emailField.text.trim() !== "" && passField.text.trim() !== "") {
                         root.busy = true;
                         root.errorMsg = "";
-                        backend.setupAccount(provBox.currentIndex === 0 ? "icloud" : "custom", emailField.text, passField.text, urlField.text);
+                        var prov = provBox.currentIndex === 0 ? "icloud" : (provBox.currentIndex === 1 ? "google" : "custom");
+                        backend.setupAccount(prov, emailField.text, passField.text, urlField.text);
                     }
                 }
             }

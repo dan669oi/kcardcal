@@ -7,7 +7,7 @@ from PySide6.QtGui import QAction, QIcon, QKeySequence, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 from PySide6.QtQuickWidgets import QQuickWidget
 from icalendar import Calendar, Event
-from backend_parser import parse_all_contacts, color_for_str
+from backend_parser import parse_all_contacts, color_for_str, normalize_color
 from locales import STRINGS, detect_lang
 
 CONFIG_DIR = Path.home() / ".config/kcardcal"
@@ -19,25 +19,52 @@ DEFAULT_CFG = {
     "last_name_first": True,
     "lang": "auto",
     "calendar_colors": {
-        "work": "#3d9970",
-        "pracovní": "#3d9970",
-        "platby": "#8d6e63",
-        "home": "#5dade2",
-        "domácí": "#5dade2",
-        "kalendář": "#2e86c1"
+        "work": "#27ae60",
+        "pracovní": "#27ae60",
+        "platby": "#e74c3c",
+        "home": "#2980b9",
+        "domácí": "#2980b9",
+        "osobní": "#2980b9",
+        "personal": "#2980b9",
+        "kalendář": "#2980b9",
+        "calendar": "#2980b9"
+    },
+    "event_keyword_colors": {
+        "škola": "#2ecc71",
+        "school": "#2ecc71",
+        "lékař": "#e74c3c",
+        "doktor": "#e74c3c",
+        "zubař": "#e74c3c",
+        "doctor": "#e74c3c",
+        "narozeniny": "#f39c12",
+        "birthday": "#f39c12",
+        "dovolená": "#1abc9c",
+        "vacation": "#1abc9c"
     }
 }
+
 def load_config():
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     if not CONFIG_FILE.exists():
         CONFIG_FILE.write_text(json.dumps(DEFAULT_CFG, indent=2, ensure_ascii=False), encoding="utf-8")
         return DEFAULT_CFG.copy()
     try:
+        loaded = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         cfg = DEFAULT_CFG.copy()
-        cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
+        cfg.update(loaded)
+        cc = DEFAULT_CFG["calendar_colors"].copy()
+        cc.update(loaded.get("calendar_colors", {}))
+        cfg["calendar_colors"] = cc
+        kc = DEFAULT_CFG["event_keyword_colors"].copy()
+        kc.update(loaded.get("event_keyword_colors", {}))
+        cfg["event_keyword_colors"] = kc
         return cfg
     except Exception:
         return DEFAULT_CFG.copy()
+
+def save_config(cfg):
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
 
 class Backend(QObject):
     contactsChanged = Signal()
@@ -79,10 +106,11 @@ class Backend(QObject):
         if lang_code not in STRINGS: return
         self._lang = lang_code
         self._cfg["lang"] = lang_code
-        CONFIG_FILE.write_text(json.dumps(self._cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        save_config(self._cfg)
         self.langChanged.emit()
         if self._mode == "contacts": self.reload_contacts()
         elif self._mode == "calendar": self.reload_events()
+
     def _detect_kdeconnect_device(self):
         try:
             res = subprocess.run(["kdeconnect-cli", "-a", "--id-only"], capture_output=True, text=True, timeout=2)
@@ -106,37 +134,81 @@ class Backend(QObject):
     def setNameOrder(self, last_first):
         self._last_first = last_first
         self._cfg["last_name_first"] = last_first
-        CONFIG_FILE.write_text(json.dumps(self._cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        save_config(self._cfg)
         self.reload_contacts()
 
     @Slot(str, str, str, str)
-    def setupAccount(self, provider, email, password, custom_url):
+    def setupAccount(self, provider, email, secret_or_pass, custom_url):
         try:
             vdir_dir = VDIR_CONFIG.parent
             vdir_dir.mkdir(parents=True, exist_ok=True)
-            (Path.home() / ".local/share/vdirsyncer/status").mkdir(parents=True, exist_ok=True)
-            pw_file = vdir_dir / "account_password"
-            pw_file.write_text(password.strip() + "\n", encoding="utf-8")
-            pw_file.chmod(0o600)
-            card_url = ("https://" + "contacts" + "." + "icloud" + "." + "com/") if provider == "icloud" else custom_url.strip()
-            cal_url = ("https://" + "caldav" + "." + "icloud" + "." + "com/") if provider == "icloud" else custom_url.strip()
-            cfg_txt = f'[general]\nstatus_path = "~/.local/share/vdirsyncer/status/"\n\n[pair sync_contacts]\na = "contacts_local"\nb = "contacts_remote"\ncollections = ["from a", "from b"]\nconflict_resolution = "b wins"\n\n[storage contacts_local]\ntype = "filesystem"\npath = "{self._contacts_dir}/"\nfileext = ".vcf"\n\n[storage contacts_remote]\ntype = "carddav"\nurl = "{card_url}"\nusername = "{email.strip()}"\npassword.fetch = ["command", "cat", "{pw_file}"]\n\n[pair sync_calendars]\na = "calendars_local"\nb = "calendars_remote"\ncollections = ["from a", "from b"]\nconflict_resolution = "b wins"\n\n[storage calendars_local]\ntype = "filesystem"\npath = "{self._calendars_dir}/"\nfileext = ".ics"\n\n[storage calendars_remote]\ntype = "caldav"\nurl = "{cal_url}"\nusername = "{email.strip()}"\npassword.fetch = ["command", "cat", "{pw_file}"]\n'
+            vdir_data = Path.home() / ".local/share/vdirsyncer"
+            (vdir_data / "status").mkdir(parents=True, exist_ok=True)
+
+            if provider == "google":
+                cid = email.strip()
+                csec = secret_or_pass.strip()
+                tok_file = vdir_data / "google_token"
+                cfg_txt = (
+                    f'[general]\nstatus_path = "{vdir_data}/status/"\n\n'
+                    f'[pair sync_contacts]\na = "contacts_local"\nb = "contacts_remote"\n'
+                    f'collections = ["from a", "from b"]\nconflict_resolution = "b wins"\n'
+                    f'metadata = ["displayname"]\n\n'
+                    f'[storage contacts_local]\ntype = "filesystem"\npath = "{self._contacts_dir}/"\nfileext = ".vcf"\n\n'
+                    f'[storage contacts_remote]\ntype = "google_contacts"\ntoken_file = "{tok_file}"\n'
+                    f'client_id = "{cid}"\nclient_secret = "{csec}"\n\n'
+                    f'[pair sync_calendars]\na = "calendars_local"\nb = "calendars_remote"\n'
+                    f'collections = ["from a", "from b"]\nconflict_resolution = "b wins"\n'
+                    f'metadata = ["color", "displayname"]\n\n'
+                    f'[storage calendars_local]\ntype = "filesystem"\npath = "{self._calendars_dir}/"\nfileext = ".ics"\n\n'
+                    f'[storage calendars_remote]\ntype = "google_calendar"\ntoken_file = "{tok_file}"\n'
+                    f'client_id = "{cid}"\nclient_secret = "{csec}"\n'
+                )
+            else:
+                pw_file = vdir_dir / "account_password"
+                pw_file.write_text(secret_or_pass.strip() + "\n", encoding="utf-8")
+                pw_file.chmod(0o600)
+                card_url = ("https://" + "contacts" + "." + "icloud" + "." + "com/") if provider == "icloud" else custom_url.strip()
+                cal_url = ("https://" + "caldav" + "." + "icloud" + "." + "com/") if provider == "icloud" else custom_url.strip()
+                cfg_txt = (
+                    f'[general]\nstatus_path = "{vdir_data}/status/"\n\n'
+                    f'[pair sync_contacts]\na = "contacts_local"\nb = "contacts_remote"\n'
+                    f'collections = ["from a", "from b"]\nconflict_resolution = "b wins"\n'
+                    f'metadata = ["displayname"]\n\n'
+                    f'[storage contacts_local]\ntype = "filesystem"\npath = "{self._contacts_dir}/"\nfileext = ".vcf"\n\n'
+                    f'[storage contacts_remote]\ntype = "carddav"\nurl = "{card_url}"\n'
+                    f'username = "{email.strip()}"\npassword.fetch = ["command", "cat", "{pw_file}"]\n\n'
+                    f'[pair sync_calendars]\na = "calendars_local"\nb = "calendars_remote"\n'
+                    f'collections = ["from a", "from b"]\nconflict_resolution = "b wins"\n'
+                    f'metadata = ["color", "displayname"]\n\n'
+                    f'[storage calendars_local]\ntype = "filesystem"\npath = "{self._calendars_dir}/"\nfileext = ".ics"\n\n'
+                    f'[storage calendars_remote]\ntype = "caldav"\nurl = "{cal_url}"\n'
+                    f'username = "{email.strip()}"\npassword.fetch = ["command", "cat", "{pw_file}"]\n'
+                )
+
             VDIR_CONFIG.write_text(cfg_txt, encoding="utf-8")
             sd = Path.home() / ".config/systemd/user"
             sd.mkdir(parents=True, exist_ok=True)
             (sd / "vdirsyncer.service").write_text("[Unit]\nDescription=Sync CardDAV/CalDAV\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/vdirsyncer sync\n")
             (sd / "vdirsyncer.timer").write_text("[Unit]\nDescription=Run vdirsyncer every 5m\n\n[Timer]\nOnBootSec=1m\nOnUnitActiveSec=5m\nAccuracySec=1m\n\n[Install]\nWantedBy=timers.target\n")
+
             def _worker():
                 try:
                     subprocess.run(["sh", "-c", "systemctl --user daemon-reload && systemctl --user enable --now vdirsyncer.timer"], timeout=10)
-                    r1 = subprocess.run(["sh", "-c", "yes | vdirsyncer discover"], capture_output=True, text=True, timeout=60)
+                    disc_timeout = 180 if provider == "google" else 60
+                    r1 = subprocess.run(["sh", "-c", "yes | vdirsyncer discover"], capture_output=True, text=True, timeout=disc_timeout)
                     r2 = subprocess.run(["vdirsyncer", "sync"], capture_output=True, text=True, timeout=180)
-                    if r2.returncode == 0: self.setupFinished.emit(True, self.tr["status_sync_done"])
-                    else: self.setupFinished.emit(False, (r2.stderr or r1.stderr or self.tr["status_sync_err"]).strip().splitlines()[-1])
-                except Exception as ex: self.setupFinished.emit(False, str(ex))
+                    if r2.returncode == 0:
+                        self.setupFinished.emit(True, self.tr["status_sync_done"])
+                    else:
+                        err_lines = (r2.stderr or r1.stderr or self.tr["status_sync_err"]).strip().splitlines()
+                        self.setupFinished.emit(False, err_lines[-1] if err_lines else self.tr["status_sync_err"])
+                except Exception as ex:
+                    self.setupFinished.emit(False, str(ex))
             threading.Thread(target=_worker, daemon=True).start()
         except Exception as e:
             self.statusMessage.emit(self.tr["status_setup_err"].format(err=e))
+
     @Property("QVariantList", notify=contactsChanged)
     def contacts(self): return self._filtered_contacts
 
@@ -202,11 +274,41 @@ class Backend(QObject):
             self.statusMessage.emit(self.tr["status_dialing"].format(num=clean_num))
         else:
             self.statusMessage.emit(self.tr["status_no_kdeconnect"])
+
     @Property("QVariantList", notify=eventsChanged)
     def events(self): return self._events
 
     @Property("QVariantList", notify=calendarsMetaChanged)
     def calendarsMeta(self): return self._calendars_meta
+
+    @Slot(str, str)
+    def setCalendarColor(self, cal_id, hex_color):
+        norm = normalize_color(hex_color)
+        if not cal_id or not norm:
+            return
+        cal_dir = self._calendars_dir / cal_id
+        if cal_dir.is_dir():
+            try:
+                (cal_dir / "color").write_text(norm + "\n", encoding="utf-8")
+            except Exception:
+                pass
+        self._cfg.setdefault("calendar_colors", {})[cal_id.lower()] = norm
+        save_config(self._cfg)
+        self.reload_events()
+        self.statusMessage.emit(self.tr["status_cal_color_saved"])
+
+    def _resolve_event_color(self, raw_ics_color, summary, cal_default_color):
+        explicit = normalize_color(raw_ics_color)
+        if explicit:
+            return explicit, explicit
+        sum_low = summary.lower()
+        kw_rules = self._cfg.get("event_keyword_colors", {})
+        for kw, col in kw_rules.items():
+            if kw.strip() and kw.lower() in sum_low:
+                norm_kw = normalize_color(col)
+                if norm_kw:
+                    return norm_kw, ""
+        return cal_default_color, ""
 
     @Slot()
     def reload_events(self):
@@ -216,19 +318,31 @@ class Backend(QObject):
             if not d.is_dir(): continue
             dn, col = d / "displayname", d / "color"
             name = dn.read_text(encoding="utf-8").strip() if dn.exists() else d.name
+            if not any(d.glob("*.ics")) and any(x in name.lower() for x in ("reminder", "seznam", "úkol", "task")):
+                continue
             nl = name.lower()
-            matched = next((v for k, v in custom_cols.items() if k.lower() in nl), "")
-            color = matched if matched else (col.read_text(encoding="utf-8").strip()[:7] if col.exists() else color_for_str(name))
-            if not color.startswith("#"): color = color_for_str(name)
+            id_low = d.name.lower()
+
+            file_color = normalize_color(col.read_text(encoding="utf-8").strip()) if col.exists() else ""
+            if id_low in custom_cols and normalize_color(custom_cols[id_low]):
+                color = normalize_color(custom_cols[id_low])
+            elif file_color:
+                color = file_color
+            else:
+                matched = next((normalize_color(v) for k, v in custom_cols.items() if k.lower() in nl and normalize_color(v)), "")
+                color = matched if matched else color_for_str(name)
+
             info = {"id": d.name, "name": name, "color": color}
             meta_map[d.name] = info
             meta_list.append(info)
         self._calendars_meta = meta_list
         self.calendarsMetaChanged.emit()
-        from datetime import timezone, date
+
+        from datetime import timezone
         from dateutil.rrule import rrulestr
         now_y = datetime.now().year
         win_start, win_end = datetime(now_y - 1, 1, 1), datetime(now_y + 1, 12, 31, 23, 59, 59)
+
         def _pdt(raw):
             val = raw.split(":", 1)[-1].strip()
             if len(val) == 8 and val.isdigit():
@@ -236,17 +350,20 @@ class Backend(QObject):
             utc = val.endswith("Z")
             dt = datetime.strptime(val.rstrip("Z")[:15], "%Y%m%dT%H%M%S")
             return (dt.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None) if utc else dt), False
+
         def _unesc(v):
             return v.replace("\\n", "\n").replace("\\,", ",").replace("\\;", ";")
+
         ev_list = list()
         for ics_path in self._calendars_dir.rglob("*.ics"):
             try:
                 raw = ics_path.read_text(encoding="utf-8", errors="ignore").replace("\r\n ", "").replace("\n ", "")
                 cal_id = ics_path.parent.name
-                c_info = meta_map.get(cal_id, {"name": cal_id, "color": "#2ecc71"})
+                c_info = meta_map.get(cal_id, {"name": cal_id, "color": "#2980b9"})
                 in_ev, flds, ex_dates = False, {}, set()
                 for line in raw.splitlines():
-                    if line == "BEGIN:VEVENT": in_ev, flds, ex_dates = True, {}, set()
+                    if line == "BEGIN:VEVENT":
+                        in_ev, flds, ex_dates = True, {}, set()
                     elif line == "END:VEVENT" and in_ev:
                         in_ev = False
                         if "DTSTART" not in flds: continue
@@ -261,6 +378,10 @@ class Backend(QObject):
                                 occs = [o for o in rule.between(win_start, win_end, inc=True) if o.date() not in ex_dates]
                             except Exception:
                                 occs = [base_dt]
+
+                        summary_txt = _unesc(flds.get("SUMMARY", self.tr["untitled_event"]))
+                        ev_color, explicit_tag = self._resolve_event_color(flds.get("COLOR", ""), summary_txt, c_info["color"])
+
                         for occ in occs:
                             occ_end = occ + delta
                             if all_day:
@@ -269,10 +390,25 @@ class Backend(QObject):
                                 d_iso, s_hm, e_hm = occ.strftime("%Y-%m-%d"), occ.strftime("%H:%M"), occ_end.strftime("%H:%M")
                                 s_h = occ.hour + occ.minute / 60.0
                                 dur_h = max(0.5, delta.total_seconds() / 3600.0)
-                            ev_list.append({"file": str(ics_path), "calId": cal_id, "calName": c_info["name"], "color": c_info["color"], "summary": _unesc(flds.get("SUMMARY", self.tr["untitled_event"])), "dateIso": d_iso, "startHm": s_hm, "endHm": e_hm, "startHour": s_h, "durationH": dur_h, "allDay": all_day, "description": _unesc(flds.get("DESCRIPTION", "")), "location": _unesc(flds.get("LOCATION", ""))})
+                            ev_list.append({
+                                "file": str(ics_path), "uid": flds.get("UID", Path(ics_path).stem),
+                                "calId": cal_id,
+                                "calName": c_info["name"],
+                                "color": ev_color,
+                                "explicitColor": explicit_tag,
+                                "summary": summary_txt,
+                                "dateIso": d_iso,
+                                "startHm": s_hm,
+                                "endHm": e_hm,
+                                "startHour": s_h,
+                                "durationH": dur_h,
+                                "allDay": all_day,
+                                "description": _unesc(flds.get("DESCRIPTION", "")),
+                                "location": _unesc(flds.get("LOCATION", ""))
+                            })
                     elif in_ev and ":" in line:
                         k, v = line.split(":", 1)
-                        k0 = k.split(";", 1)[0]
+                        k0 = k.split(";", 1)[0].upper()
                         if k0 == "EXDATE":
                             for part in v.split(","):
                                 ed, _ = _pdt(part)
@@ -285,8 +421,8 @@ class Backend(QObject):
         self._events = ev_list
         self.eventsChanged.emit()
 
-    @Slot(str, str, str, str, str, str, str, str)
-    def saveEvent(self, file_path, cal_id, summary, date_str, time_str, duration_mins, location, desc):
+    @Slot(str, str, str, str, str, str, str, str, str)
+    def saveEvent(self, file_path, cal_id, summary, date_str, time_str, duration_mins, location, desc, event_color):
         try:
             target_dir = self._calendars_dir / cal_id if (self._calendars_dir / cal_id).is_dir() else self._calendars_dir
             ds = date_str.strip()
@@ -313,8 +449,14 @@ class Backend(QObject):
             event.add("dtstamp", datetime.now())
             if location.strip(): event.add("location", location.strip())
             if desc.strip(): event.add("description", desc.strip())
+
+            norm_ev_col = normalize_color(event_color)
+            if norm_ev_col:
+                event.add("color", norm_ev_col)
+
             cal.add_component(event)
-            if file_path and Path(file_path).exists() and Path(file_path).parent != target_dir: Path(file_path).unlink()
+            if file_path and Path(file_path).exists() and Path(file_path).parent != target_dir:
+                Path(file_path).unlink()
             out_file = Path(file_path) if (file_path and Path(file_path).parent == target_dir) else (target_dir / f"{uid}.ics")
             out_file.write_bytes(cal.to_ical())
             self.reload_events()
@@ -334,6 +476,7 @@ class Backend(QObject):
                 self.statusMessage.emit(self.tr["status_event_deleted"])
         except Exception as e:
             self.statusMessage.emit(self.tr["status_del_err"].format(err=e))
+
 class MainWindow(QMainWindow):
     def __init__(self, mode, cfg):
         super().__init__()
@@ -354,7 +497,7 @@ class MainWindow(QMainWindow):
         self.statusBar().hide()
         self.backend.statusMessage.connect(self._flash_status)
         if mode == "setup": self.backend.setupFinished.connect(self._on_setup_done)
-        self.resize(540 if mode == "setup" else 960, 520 if mode == "setup" else 960)
+        self.resize(560 if mode == "setup" else 980, 560 if mode == "setup" else 960)
 
     def closeEvent(self, ev):
         self.quick_widget.setSource(QUrl())
@@ -408,7 +551,7 @@ class MainWindow(QMainWindow):
             vm.addAction(o2)
             vm.addSeparator()
         lm = vm.addMenu(t["menu_lang"])
-        for code, label in [("cs", "Čeština"), ("en", "English"), ("es", "Español")]:
+        for code, label in [("cs", "Čeština"), ("en", "English")]:
             act = QAction(label, self, checkable=True, checked=(self.backend.lang == code))
             act.triggered.connect(lambda checked=False, c=code: self.backend.setLang(c))
             lm.addAction(act)
@@ -423,15 +566,28 @@ class MainWindow(QMainWindow):
 def main():
     os.environ.setdefault("QT_QPA_PLATFORM", "wayland;xcb")
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+    from urllib.parse import urlparse, parse_qs
     p = argparse.ArgumentParser()
     p.add_argument("--mode", choices=["contacts", "calendar", "setup"], default="contacts")
+    p.add_argument("--date", default="")
+    p.add_argument("--uid", default="")
+    p.add_argument("uri", nargs="?", default="")
     args = p.parse_args()
+    init_date, init_uid, forced_mode = args.date, args.uid, args.mode
+    if args.uri.startswith("kcardcal://"):
+        u = urlparse(args.uri)
+        qs = parse_qs(u.query)
+        forced_mode = "calendar"
+        init_date = qs.get("date", [init_date])[0]
+        init_uid = qs.get("uid", [init_uid])[0]
     cfg = load_config()
-    mode = "setup" if (not VDIR_CONFIG.exists() and args.mode != "setup") else args.mode
+    mode = "setup" if (not VDIR_CONFIG.exists() and forced_mode != "setup") else forced_mode
     app = QApplication(sys.argv)
     app.setDesktopFileName(f"kcardcal-{mode}")
     app.setApplicationName(f"KCardCal ({mode.capitalize()})")
     win = MainWindow(mode, cfg)
+    if mode == "calendar" and (init_date or init_uid):
+        QTimer.singleShot(120, lambda: win.quick_widget.rootObject().openTarget(init_date, init_uid))
     win.show()
     sys.exit(app.exec())
 
