@@ -27,7 +27,7 @@ mkdir -p %{buildroot}/usr/share/kcardcal
 mkdir -p %{buildroot}/usr/bin
 mkdir -p %{buildroot}/usr/share/applications
 
-cp -r %{_sourcedir}/main.py %{_sourcedir}/backend_parser.py %{_sourcedir}/qml %{buildroot}/usr/share/kcardcal/
+cp -r %{_sourcedir}/main.py %{_sourcedir}/backend_parser.py %{_sourcedir}/locales.py %{_sourcedir}/qml %{buildroot}/usr/share/kcardcal/
 if [ -d "%{_sourcedir}/icons" ]; then cp -r %{_sourcedir}/icons %{buildroot}/usr/share/kcardcal/; fi
 
 cat << 'BIN' > %{buildroot}/usr/bin/kcardcal
@@ -70,7 +70,7 @@ DESK2
 /usr/share/applications/kcardcal-calendar.desktop
 EOF
 
-cp -r main.py backend_parser.py qml "$TOPDIR/SOURCES/"
+cp -r main.py backend_parser.py locales.py qml "$TOPDIR/SOURCES/"
 if [ -d "icons" ]; then cp -r icons "$TOPDIR/SOURCES/"; fi
 
 rpmbuild --define "_topdir $TOPDIR" --define "_sourcedir $TOPDIR/SOURCES" -bb "$TOPDIR/SPECS/${APP_NAME}.spec"
