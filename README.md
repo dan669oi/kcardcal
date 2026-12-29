@@ -21,7 +21,13 @@ Download `kcardcal_1.0.5_all.deb` from the [Releases](https://github.com/dan669o
 sudo apt install ./kcardcal_1.0.5_all.deb
 ```
 
-### Option 2: From Source
+### Option 2: .rpm Package (Fedora / openSUSE)
+
+Download `kcardcal-1.0.5-1.noarch.rpm` from the [Releases](https://github.com) page and install it:
+
+    sudo dnf install ./kcardcal-1.0.5-1.noarch.rpm
+
+### Option 3: From Source
 ```bash
 git clone https://github.com/dan669oi/kcardcal.git
 cd kcardcal
@@ -35,6 +41,13 @@ cd kcardcal
 
 ---
 
+## First-Time Setup (Google Contacts & Calendar)
+
+1. Open [Google Cloud Console](https://google.com), create a project, and enable **Google Calendar API** and **Contacts API** (or **People API**).
+2. Create an **OAuth 2.0 Client ID** (Application type: **Desktop app**) to get your `Client ID` and `Client Secret`.
+3. Launch **KCardCal Contacts** or **KCardCal Calendar**, open the built-in setup wizard, select **Google**, and enter your `Client ID` and `Client Secret`.
+4. Run `vdirsyncer discover` once in your terminal to complete the browser OAuth2 login and save the token (`~/.local/share/vdirsyncer/google_token`).
+
 ## Optional: KDE Plasma 6 Calendar Widget Plugin
 
 Want to see your upcoming events directly inside the native KDE Plasma 6 Digital Clock calendar popup without running any background daemons?
@@ -42,6 +55,8 @@ Want to see your upcoming events directly inside the native KDE Plasma 6 Digital
 1. Download `kcardcal-plasma-plugin_1.0.5_amd64.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases) page and install it:
    ```bash
    sudo apt install ./kcardcal-plasma-plugin_1.0.5_amd64.deb
+    # Or on Fedora / openSUSE:
+    sudo dnf install ./kcardcal-plasma-plugin-1.0.5-1.x86_64.rpm
    ```
 2. Restart Plasma Shell (`systemctl --user restart plasma-plasmashell.service`), right-click the **Digital Clock** in your panel → **Configure Digital Clock…** → **Calendar**, and enable **KCardCal Events**.
 
