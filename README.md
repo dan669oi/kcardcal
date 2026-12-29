@@ -34,6 +34,16 @@ cd kcardcal
 ./install.sh
 ```
 
+### Option 4: Arch Linux (PKGBUILD)
+
+A ready-to-use `PKGBUILD` (split package including `kcardcal` and `kcardcal-plasma-plugin`) is located in `packaging/arch/`:
+
+```bash
+git clone https://github.com/dan669oi/kcardcal.git
+cd kcardcal/packaging/arch
+makepkg -si
+```
+
 ## First-Time Setup (Apple iCloud)
 1. Generate an **App-Specific Password** at [https://account.apple.com/](https://account.apple.com/).
 2. Launch **KCardCal Contacts** or **KCardCal Calendar** from your Application Launcher.
