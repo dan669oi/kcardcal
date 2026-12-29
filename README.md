@@ -16,9 +16,9 @@ A lightweight, native **KDE Plasma 6 (Kirigami / PySide6)** client for **Apple i
 ## Installation (Soplos Linux / Debian Testing / KDE Plasma 6)
 
 ### Option 1: `.deb` Package (Recommended)
-Download `kcardcal_1.0.4_all.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases/tag/v1.0.4) page and install it:
+Download `kcardcal_1.0.5_all.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases/tag/v1.0.5) page and install it:
 ```bash
-sudo apt install ./kcardcal_1.0.4_all.deb
+sudo apt install ./kcardcal_1.0.5_all.deb
 ```
 
 ### Option 2: From Source
@@ -39,9 +39,9 @@ cd kcardcal
 
 Want to see your upcoming events directly inside the native KDE Plasma 6 Digital Clock calendar popup without running any background daemons?
 
-1. Download `kcardcal-plasma-plugin_1.0.0_amd64.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases) page and install it:
+1. Download `kcardcal-plasma-plugin_1.0.5_amd64.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases) page and install it:
    ```bash
-   sudo apt install ./kcardcal-plasma-plugin_1.0.0_amd64.deb
+   sudo apt install ./kcardcal-plasma-plugin_1.0.5_amd64.deb
    ```
 2. Restart Plasma Shell (`systemctl --user restart plasma-plasmashell.service`), right-click the **Digital Clock** in your panel → **Configure Digital Clock…** → **Calendar**, and enable **KCardCal Events**.
 
