@@ -1,0 +1,107 @@
+# Maintainer: dan669oi <dan669oi@https://github.com>
+pkgbase=kcardcal
+pkgname=('kcardcal' 'kcardcal-plasma-plugin')
+pkgver=1.0.5
+pkgrel=1
+pkgdesc="Lightweight native KDE Plasma 6 client for iCloud, CardDAV and CalDAV without Akonadi"
+arch=('x86_64')
+url="https://github.com"
+license=('GPL-3.0-or-later')
+makedepends=('cmake' 'extra-cmake-modules' 'qt6-base' 'kdeclarative' 'kcalendarcore')
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('08fd0a8164ac9f0b952e8836c8f7c7bd76916aefba97093ce1d18294e1f3fe36')
+
+build() {
+    cd "$srcdir/$pkgbase-$pkgver/plasma-plugin"
+    cmake -B build \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_BUILD_TYPE=Release
+    cmake --build build
+}
+
+package_kcardcal() {
+    arch=('any')
+    depends=(
+        'python'
+        'pyside6'
+        'kirigami'
+        'qqc2-desktop-style'
+        'qt6-declarative'
+        'python-icalendar'
+        'python-dateutil'
+        'vdirsyncer'
+    )
+    optdepends=(
+        'kdeconnect: one-click calling and SMS support'
+        'kcardcal-plasma-plugin: KDE Plasma 6 Digital Clock calendar events integration'
+    )
+
+    cd "$srcdir/$pkgbase-$pkgver"
+
+    install -dm755 "$pkgdir/usr/share/kcardcal/qml"
+    install -Dm755 main.py "$pkgdir/usr/share/kcardcal/main.py"
+    install -Dm644 backend_parser.py locales.py "$pkgdir/usr/share/kcardcal/"
+    install -Dm644 qml/*.qml "$pkgdir/usr/share/kcardcal/qml/"
+
+    install -dm755 "$pkgdir/usr/bin"
+    ln -sf /usr/share/kcardcal/main.py "$pkgdir/usr/bin/kcardcal"
+
+    install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/kcardcal-contacts.desktop" << 'DESK'
+[Desktop Entry]
+Name=KCardCal Contacts
+Name[cs]=KCardCal Kontakty
+Name[es]=KCardCal Contactos
+Comment=Lightweight CardDAV / iCloud contacts for KDE Plasma 6 without Akonadi
+Exec=/usr/bin/kcardcal --mode contacts
+Icon=kaddressbook
+Terminal=false
+Type=Application
+Categories=Office;ContactManagement;Qt;KDE;
+StartupWMClass=kcardcal-contacts
+DESK
+
+    install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/kcardcal-calendar.desktop" << 'DESK'
+[Desktop Entry]
+Name=KCardCal Calendar
+Name[cs]=KCardCal Kalendář
+Name[es]=KCardCal Calendario
+Comment=Lightweight CalDAV / iCloud calendar for KDE Plasma 6 without Akonadi
+Exec=/usr/bin/kcardcal --mode calendar %u
+Icon=office-calendar
+Terminal=false
+Type=Application
+Categories=Office;Calendar;Qt;KDE;
+MimeType=x-scheme-handler/kcardcal;text/calendar;application/ics;
+StartupWMClass=kcardcal-calendar
+DESK
+
+    install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/vdirsyncer.service" << 'UNIT'
+[Unit]
+Description=Synchronize calendars and contacts with vdirsyncer
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/vdirsyncer sync
+UNIT
+
+    install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/vdirsyncer.timer" << 'UNIT'
+[Unit]
+Description=Run vdirsyncer every 5 minutes
+
+[Timer]
+OnBootSec=1m
+OnUnitActiveSec=5m
+AccuracySec=1m
+
+[Install]
+WantedBy=timers.target
+UNIT
+}
+
+package_kcardcal-plasma-plugin() {
+    pkgdesc="KDE Plasma 6 Digital Clock calendar events plugin for KCardCal"
+    depends=('kcardcal' 'qt6-base' 'kdeclarative' 'kcalendarcore')
+
+    cd "$srcdir/$pkgbase-$pkgver/plasma-plugin"
+    DESTDIR="$pkgdir" cmake --install build
+}

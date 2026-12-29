@@ -1,0 +1,34 @@
+pkgbase = kcardcal
+	pkgdesc = Lightweight native KDE Plasma 6 client for iCloud, CardDAV and CalDAV without Akonadi
+	pkgver = 1.0.5
+	pkgrel = 1
+	url = https://github.com
+	arch = x86_64
+	license = GPL-3.0-or-later
+	makedepends = cmake
+	makedepends = extra-cmake-modules
+	makedepends = qt6-base
+	makedepends = kdeclarative
+	makedepends = kcalendarcore
+	source = kcardcal-1.0.5.tar.gz::https://github.com
+	sha256sums = 08fd0a8164ac9f0b952e8836c8f7c7bd76916aefba97093ce1d18294e1f3fe36
+
+pkgname = kcardcal
+	arch = any
+	depends = python
+	depends = pyside6
+	depends = kirigami
+	depends = qqc2-desktop-style
+	depends = qt6-declarative
+	depends = python-icalendar
+	depends = python-dateutil
+	depends = vdirsyncer
+	optdepends = kdeconnect: one-click calling and SMS support
+	optdepends = kcardcal-plasma-plugin: KDE Plasma 6 Digital Clock calendar events integration
+
+pkgname = kcardcal-plasma-plugin
+	pkgdesc = KDE Plasma 6 Digital Clock calendar events plugin for KCardCal
+	depends = kcardcal
+	depends = qt6-base
+	depends = kdeclarative
+	depends = kcalendarcore
