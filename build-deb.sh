@@ -15,7 +15,11 @@ mkdir -p pkg_root/opt/kcardcal/qml \
 cp main.py backend_parser.py locales.py pkg_root/opt/kcardcal/
 cp qml/*.qml pkg_root/opt/kcardcal/qml/
 chmod +x pkg_root/opt/kcardcal/main.py
-ln -sf /opt/kcardcal/main.py pkg_root/usr/bin/kcardcal
+cat << 'WRAP' > pkg_root/usr/bin/kcardcal
+#!/usr/bin/env bash
+exec /usr/bin/python3 -s /opt/kcardcal/main.py "$@"
+WRAP
+chmod +x pkg_root/usr/bin/kcardcal
 
 cat << 'DESK' > pkg_root/usr/share/applications/kcardcal-contacts.desktop
 [Desktop Entry]
