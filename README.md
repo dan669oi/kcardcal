@@ -16,12 +16,12 @@ A lightweight desktop client for contacts and calendars on KDE Plasma 6, built w
 
 ## Installation
 
-Prebuilt `.deb` (Debian/Ubuntu/Soplos) and `.rpm` (Fedora/openSUSE) packages are available on the [Releases](https://github.com) page.
+Prebuilt `.deb` (Debian/Ubuntu/Soplos) and `.rpm` (Fedora/openSUSE) packages are available on the [Releases](https://github.com/dan669oi/kcardcal/releases) page.
 
 ### From source
 
 ```bash
-git clone https://github.com
+git clone https://github.com/dan669oi/kcardcal.git
 cd kcardcal
 ./install.sh
 ```
@@ -31,7 +31,7 @@ cd kcardcal
 A split `PKGBUILD` (including the optional Plasma calendar plugin) is available in `packaging/arch/`:
 
 ```bash
-git clone https://github.com
+git clone https://github.com/dan669oi/kcardcal.git
 cd kcardcal/packaging/arch
 makepkg -si
 ```
