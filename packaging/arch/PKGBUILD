@@ -9,7 +9,7 @@ url="https://github.com/dan669oi/kcardcal"
 license=('GPL-3.0-or-later')
 makedepends=('cmake' 'extra-cmake-modules' 'qt6-base' 'kdeclarative' 'kcalendarcore')
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('08fd0a8164ac9f0b952e8836c8f7c7bd76916aefba97093ce1d18294e1f3fe36')
+sha256sums=('adbdf6ea38a807d84d03c2d71435f9d7aaaa78fab1414552ad8e57006e047053')
 
 build() {
     cd "$srcdir/$pkgbase-$pkgver/plasma-plugin"
