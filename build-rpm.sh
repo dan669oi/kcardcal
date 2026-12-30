@@ -2,7 +2,7 @@
 set -e
 
 APP_NAME="kcardcal"
-VERSION="1.0.5"
+VERSION="1.0.6"
 ARCH="noarch"
 TOPDIR="$(pwd)/rpmbuild_app"
 
@@ -11,7 +11,7 @@ mkdir -p "$TOPDIR"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
 
 cat << 'EOF' > "$TOPDIR/SPECS/${APP_NAME}.spec"
 Name:           kcardcal
-Version:        1.0.5
+Version:        1.0.6
 Release:        1%{?dist}
 Summary:        Lightweight CardDAV/CalDAV Contacts & Calendar for KDE Plasma 6
 License:        GPL-3.0-or-later

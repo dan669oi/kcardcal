@@ -2,7 +2,7 @@
 set -e
 
 PKG_NAME="kcardcal-plasma-plugin"
-VERSION="1.0.5"
+VERSION="1.0.6"
 ARCH=$(dpkg --print-architecture)
 SO_FILE=$(find build -name "kcardcal_events.so" | head -n 1)
 

@@ -2,7 +2,7 @@
 set -e
 
 PKG_NAME="kcardcal-plasma-plugin"
-VERSION="1.0.5"
+VERSION="1.0.6"
 ARCH="x86_64"
 TOPDIR="$(pwd)/rpmbuild_plugin"
 
@@ -18,7 +18,7 @@ cp "$SO_FILE" "$TOPDIR/SOURCES/kcardcal_events.so"
 
 cat << 'EOF' > "$TOPDIR/SPECS/${PKG_NAME}.spec"
 Name:           kcardcal-plasma-plugin
-Version:        1.0.5
+Version:        1.0.6
 Release:        1%{?dist}
 Summary:        KDE Plasma 6 Digital Clock CalendarEvents plugin for KCardCal
 License:        GPL-3.0-or-later

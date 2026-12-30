@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-import sys, os, uuid, json, subprocess, argparse, threading
-from datetime import datetime, timedelta
+import sys, os, uuid, json, shutil, subprocess, argparse, threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from PySide6.QtCore import QObject, Slot, Signal, Property, QUrl, QTimer
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 from PySide6.QtQuickWidgets import QQuickWidget
 from icalendar import Calendar, Event
-from backend_parser import parse_all_contacts, color_for_str, normalize_color
+from backend_parser import parse_all_contacts, color_for_str, normalize_color, _unfold_vcard
 from locales import STRINGS, detect_lang
 
 CONFIG_DIR = Path.home() / ".config/kcardcal"
@@ -65,6 +65,40 @@ def load_config():
 def save_config(cfg):
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+
+def _backup_file(target_path: Path):
+    if not target_path or not target_path.exists():
+        return
+    try:
+        day_dir = Path.home() / ".local/share/kcardcal/backups" / datetime.now().strftime("%Y-%m-%d")
+        day_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime("%H%M%S_%f")
+        shutil.copy2(target_path, day_dir / f"{target_path.stem}_{ts}{target_path.suffix}")
+    except Exception:
+        pass
+
+def _fold_vcard_line(line: str, limit: int = 75) -> str:
+    raw = line.encode("utf-8")
+    if len(raw) <= limit:
+        return line
+    chunks, cur = [], bytearray()
+    for ch in line:
+        b = ch.encode("utf-8")
+        if len(cur) + len(b) > limit:
+            chunks.append(cur.decode("utf-8"))
+            cur = bytearray(b" " + b)
+        else:
+            cur.extend(b)
+    if cur:
+        chunks.append(cur.decode("utf-8"))
+    return "\r\n".join(chunks)
+
+def _atomic_write_bytes(target_path: Path, data: bytes):
+    _backup_file(target_path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.with_suffix(target_path.suffix + f".{uuid.uuid4().hex}.tmp")
+    tmp_path.write_bytes(data)
+    os.replace(tmp_path, target_path)
 
 class Backend(QObject):
     contactsChanged = Signal()
@@ -233,19 +267,69 @@ class Backend(QObject):
     def saveContact(self, file_path, first_name, last_name, org, title, phone1, phone2, email, street, city, note):
         try:
             card_dir = self._contacts_dir / "card" if (self._contacts_dir / "card").is_dir() else self._contacts_dir
-            uid = Path(file_path).stem if file_path else str(uuid.uuid4()).upper()
+            existing_path = Path(file_path) if (file_path and Path(file_path).exists()) else None
             fn_val = f"{first_name.strip()} {last_name.strip()}".strip() or org.strip() or phone1.strip()
-            lines = ["BEGIN:VCARD", "VERSION:3.0", "PRODID:-//KCardCal//KDE Plasma 6//EN", f"UID:{uid}", f"N:{last_name.strip()};{first_name.strip()};;;", f"FN:{fn_val}"]
-            if org.strip(): lines.append(f"ORG:{org.strip()};")
-            if title.strip(): lines.append(f"TITLE:{title.strip()}")
-            if phone1.strip(): lines.append(f"TEL;TYPE=CELL,VOICE,pref:{phone1.strip()}")
-            if phone2.strip(): lines.append(f"TEL;TYPE=WORK,VOICE:{phone2.strip()}")
-            if email.strip(): lines.append(f"EMAIL;TYPE=INTERNET,pref:{email.strip()}")
-            if street.strip() or city.strip(): lines.append(f"ADR;TYPE=HOME,pref:;;{street.strip()};{city.strip()};;;")
-            if note.strip(): lines.append("NOTE:" + note.strip().replace("\n", "\\n"))
-            lines.append("END:VCARD")
-            out = Path(file_path) if file_path else (card_dir / f"{uid}.vcf")
-            out.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+            if existing_path:
+                raw_lines = _unfold_vcard(existing_path.read_text(encoding="utf-8", errors="ignore"))
+                kept_lines, old_tels, old_emails, old_adrs, has_uid = [], [], [], [], False
+                old_n = ["", "", "", "", ""]
+                for l in raw_lines:
+                    if not l.strip() or l.upper() in ("BEGIN:VCARD", "END:VCARD"): continue
+                    kb = l.split(":", 1)[0].split(";")[0].split(".", 1)[-1].upper()
+                    if kb == "UID": has_uid = True; kept_lines.append(l)
+                    elif kb == "N":
+                        parts = l.split(":", 1)[1].split(";")
+                        old_n = (parts + [""] * 5)[:5]
+                    elif kb in ("FN", "ORG", "TITLE", "NOTE", "PRODID", "REV"): continue
+                    elif kb == "TEL": old_tels.append(l)
+                    elif kb == "EMAIL": old_emails.append(l)
+                    elif kb == "ADR": old_adrs.append(l)
+                    else: kept_lines.append(l)
+                new_lines = ["BEGIN:VCARD"]
+                if not any(x.upper().startswith("VERSION:") for x in kept_lines): new_lines.append("VERSION:3.0")
+                if not has_uid: new_lines.append(f"UID:{existing_path.stem.upper()}")
+                new_lines.extend(kept_lines)
+                new_lines += [f"N:{last_name.strip()};{first_name.strip()};{old_n[2]};{old_n[3]};{old_n[4]}", f"FN:{fn_val}"]
+                if org.strip(): new_lines.append(f"ORG:{org.strip()};")
+                if title.strip(): new_lines.append(f"TITLE:{title.strip()}")
+                if phone1.strip():
+                    p1 = old_tels[0].split(":", 1)[0] if old_tels else "TEL;TYPE=CELL,VOICE,pref"
+                    new_lines.append(f"{p1}:{phone1.strip()}")
+                if phone2.strip():
+                    p2 = old_tels[1].split(":", 1)[0] if len(old_tels) > 1 else "TEL;TYPE=WORK,VOICE"
+                    new_lines.append(f"{p2}:{phone2.strip()}")
+                new_lines.extend(old_tels[2:])
+                if email.strip():
+                    ep = old_emails[0].split(":", 1)[0] if old_emails else "EMAIL;TYPE=INTERNET,pref"
+                    new_lines.append(f"{ep}:{email.strip()}")
+                new_lines.extend(old_emails[1:])
+                if street.strip() or city.strip() or old_adrs:
+                    if old_adrs:
+                        apref, aval = old_adrs[0].split(":", 1)
+                        ap = (aval.split(";") + [""] * 7)[:7]
+                        ap[2], ap[3] = street.strip(), city.strip()
+                        if any(x.strip() for x in ap): new_lines.append(f"{apref}:{';'.join(ap)}")
+                        new_lines.extend(old_adrs[1:])
+                    else:
+                        new_lines.append(f"ADR;TYPE=HOME,pref:;;{street.strip()};{city.strip()};;;")
+                if note.strip(): new_lines.append("NOTE:" + note.strip().replace("\n", "\\n"))
+                new_lines.append(f"REV:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}")
+                new_lines.append("END:VCARD")
+                out = existing_path
+            else:
+                uid = str(uuid.uuid4()).upper()
+                new_lines = ["BEGIN:VCARD", "VERSION:3.0", "PRODID:-//KCardCal//KDE Plasma 6//EN", f"UID:{uid}", f"N:{last_name.strip()};{first_name.strip()};;;", f"FN:{fn_val}"]
+                if org.strip(): new_lines.append(f"ORG:{org.strip()};")
+                if title.strip(): new_lines.append(f"TITLE:{title.strip()}")
+                if phone1.strip(): new_lines.append(f"TEL;TYPE=CELL,VOICE,pref:{phone1.strip()}")
+                if phone2.strip(): new_lines.append(f"TEL;TYPE=WORK,VOICE:{phone2.strip()}")
+                if email.strip(): new_lines.append(f"EMAIL;TYPE=INTERNET,pref:{email.strip()}")
+                if street.strip() or city.strip(): new_lines.append(f"ADR;TYPE=HOME,pref:;;{street.strip()};{city.strip()};;;")
+                if note.strip(): new_lines.append("NOTE:" + note.strip().replace("\n", "\\n"))
+                new_lines.append(f"REV:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}")
+                new_lines.append("END:VCARD")
+                out = card_dir / f"{uid}.vcf"
+            _atomic_write_bytes(out, ("\r\n".join([_fold_vcard_line(l) for l in new_lines]) + "\r\n").encode("utf-8"))
             self.reload_contacts()
             self.triggerSync()
             self.statusMessage.emit(self.tr["status_contact_saved"])
@@ -257,6 +341,7 @@ class Backend(QObject):
         try:
             p = Path(file_path)
             if p.exists():
+                _backup_file(p)
                 p.unlink()
                 self.reload_contacts()
                 self.triggerSync()
@@ -437,28 +522,57 @@ class Backend(QObject):
             t_only = datetime.strptime(time_str.strip(), "%H:%M")
             dt_start = d_only.replace(hour=t_only.hour, minute=t_only.minute)
             dt_end = dt_start + timedelta(minutes=int(duration_mins or 60))
-            cal = Calendar()
-            cal.add("prodid", "-//KCardCal//KDE Plasma 6//EN")
-            cal.add("version", "2.0")
-            event = Event()
-            uid = Path(file_path).stem if file_path else str(uuid.uuid4())
-            event.add("uid", uid)
+
+            existing_path = Path(file_path) if (file_path and Path(file_path).exists()) else None
+            cal, event = None, None
+            if existing_path:
+                try:
+                    cal = Calendar.from_ical(existing_path.read_bytes())
+                    event = next((c for c in cal.walk("VEVENT")), None)
+                except Exception:
+                    cal = None
+            if cal is None or event is None:
+                cal = Calendar()
+                cal.add("prodid", "-//KCardCal//KDE Plasma 6//EN")
+                cal.add("version", "2.0")
+                event = Event()
+                uid = Path(file_path).stem if file_path else str(uuid.uuid4())
+                event.add("uid", uid)
+                cal.add_component(event)
+            else:
+                uid = str(event.get("uid", existing_path.stem))
+
+            old_dtstart = event.get("dtstart")
+            was_all_day = old_dtstart is not None and not isinstance(old_dtstart.dt, datetime)
+            if "rrule" in event and old_dtstart is not None:
+                orig_dt = old_dtstart.dt
+                if isinstance(orig_dt, datetime):
+                    dt_start = orig_dt.replace(hour=t_only.hour, minute=t_only.minute)
+                    dt_end = dt_start + timedelta(minutes=int(duration_mins or 60))
+                else:
+                    d_only = datetime.combine(orig_dt, datetime.min.time())
+            for prop in ("summary", "dtstart", "dtend", "dtstamp", "location", "description", "color"):
+                if prop in event: del event[prop]
+
             event.add("summary", summary)
-            event.add("dtstart", dt_start)
-            event.add("dtend", dt_end)
-            event.add("dtstamp", datetime.now())
+            if was_all_day and t_only.hour == 0 and t_only.minute == 0:
+                days = max(1, round(int(duration_mins or 1440) / 1440))
+                event.add("dtstart", d_only.date())
+                event.add("dtend", d_only.date() + timedelta(days=days))
+            else:
+                event.add("dtstart", dt_start)
+                event.add("dtend", dt_end)
+            event.add("dtstamp", datetime.now(timezone.utc))
             if location.strip(): event.add("location", location.strip())
             if desc.strip(): event.add("description", desc.strip())
-
             norm_ev_col = normalize_color(event_color)
-            if norm_ev_col:
-                event.add("color", norm_ev_col)
+            if norm_ev_col: event.add("color", norm_ev_col)
 
-            cal.add_component(event)
-            if file_path and Path(file_path).exists() and Path(file_path).parent != target_dir:
-                Path(file_path).unlink()
-            out_file = Path(file_path) if (file_path and Path(file_path).parent == target_dir) else (target_dir / f"{uid}.ics")
-            out_file.write_bytes(cal.to_ical())
+            out_file = existing_path if (existing_path and existing_path.parent == target_dir) else (target_dir / f"{uid}.ics")
+            _atomic_write_bytes(out_file, cal.to_ical())
+            if existing_path and existing_path != out_file and existing_path.exists():
+                _backup_file(existing_path)
+                existing_path.unlink()
             self.reload_events()
             self.triggerSync()
             self.statusMessage.emit(self.tr["status_event_saved"])
@@ -470,6 +584,7 @@ class Backend(QObject):
         try:
             p = Path(file_path)
             if p.exists():
+                _backup_file(p)
                 p.unlink()
                 self.reload_events()
                 self.triggerSync()

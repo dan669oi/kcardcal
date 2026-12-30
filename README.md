@@ -16,16 +16,16 @@ A lightweight, native **KDE Plasma 6 (Kirigami / PySide6)** client for **Apple i
 ## Installation (Soplos Linux / Debian Testing / KDE Plasma 6)
 
 ### Option 1: `.deb` Package (Recommended)
-Download `kcardcal_1.0.5_all.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases/tag/v1.0.5) page and install it:
+Download `kcardcal_1.0.6_all.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases/tag/v1.0.6) page and install it:
 ```bash
-sudo apt install ./kcardcal_1.0.5_all.deb
+sudo apt install ./kcardcal_1.0.6_all.deb
 ```
 
 ### Option 2: .rpm Package (Fedora / openSUSE)
 
-Download `kcardcal-1.0.5-1.noarch.rpm` from the [Releases](https://github.com) page and install it:
+Download `kcardcal-1.0.6-1.noarch.rpm` from the [Releases](https://github.com) page and install it:
 
-    sudo dnf install ./kcardcal-1.0.5-1.noarch.rpm
+    sudo dnf install ./kcardcal-1.0.6-1.noarch.rpm
 
 ### Option 3: From Source
 ```bash
@@ -62,11 +62,11 @@ makepkg -si
 
 Want to see your upcoming events directly inside the native KDE Plasma 6 Digital Clock calendar popup without running any background daemons?
 
-1. Download `kcardcal-plasma-plugin_1.0.5_amd64.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases) page and install it:
+1. Download `kcardcal-plasma-plugin_1.0.6_amd64.deb` from the [Releases](https://github.com/dan669oi/kcardcal/releases) page and install it:
    ```bash
-   sudo apt install ./kcardcal-plasma-plugin_1.0.5_amd64.deb
+   sudo apt install ./kcardcal-plasma-plugin_1.0.6_amd64.deb
     # Or on Fedora / openSUSE:
-    sudo dnf install ./kcardcal-plasma-plugin-1.0.5-1.x86_64.rpm
+    sudo dnf install ./kcardcal-plasma-plugin-1.0.6-1.x86_64.rpm
    ```
 2. Restart Plasma Shell (`systemctl --user restart plasma-plasmashell.service`), right-click the **Digital Clock** in your panel → **Configure Digital Clock…** → **Calendar**, and enable **KCardCal Events**.
 

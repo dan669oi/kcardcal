@@ -1,11 +1,11 @@
-# Maintainer: dan669oi <dan669oi@https://github.com>
+# Maintainer: dan669oi <dan669oi@https://github.com/dan669oi/kcardcal>
 pkgbase=kcardcal
 pkgname=('kcardcal' 'kcardcal-plasma-plugin')
-pkgver=1.0.5
+pkgver=1.0.6
 pkgrel=1
 pkgdesc="Lightweight native KDE Plasma 6 client for iCloud, CardDAV and CalDAV without Akonadi"
 arch=('x86_64')
-url="https://github.com"
+url="https://github.com/dan669oi/kcardcal"
 license=('GPL-3.0-or-later')
 makedepends=('cmake' 'extra-cmake-modules' 'qt6-base' 'kdeclarative' 'kcalendarcore')
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")

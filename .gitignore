@@ -3,3 +3,4 @@ __pycache__/
 *.deb
 .DS_Store
 plasma-plugin/build/
+*.rpm
