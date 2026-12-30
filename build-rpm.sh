@@ -31,7 +31,11 @@ mkdir -p %{buildroot}/usr/lib/systemd/user
 cp %{_sourcedir}/main.py %{_sourcedir}/backend_parser.py %{_sourcedir}/locales.py %{buildroot}/opt/kcardcal/
 cp %{_sourcedir}/qml/*.qml %{buildroot}/opt/kcardcal/qml/
 chmod +x %{buildroot}/opt/kcardcal/main.py
-ln -sf /opt/kcardcal/main.py %{buildroot}/usr/bin/kcardcal
+cat << 'WRAP' > %{buildroot}/usr/bin/kcardcal
+#!/usr/bin/env bash
+exec /usr/bin/python3 -s /opt/kcardcal/main.py "$@"
+WRAP
+chmod +x %{buildroot}/usr/bin/kcardcal
 
 cat << 'DESK1' > %{buildroot}/usr/share/applications/kcardcal-contacts.desktop
 [Desktop Entry]

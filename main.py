@@ -2,6 +2,10 @@
 import sys, os, uuid, json, shutil, subprocess, argparse, threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+for _qp in ("/usr/lib64/qt6/qml", "/usr/lib/qt6/qml", "/usr/lib/x86_64-linux-gnu/qt6/qml", "/usr/lib/aarch64-linux-gnu/qt6/qml"):
+    if os.path.isdir(_qp) and _qp not in os.environ.get("QML_IMPORT_PATH", ""):
+        os.environ["QML_IMPORT_PATH"] = (os.environ.get("QML_IMPORT_PATH", "") + ":" + _qp).strip(":")
+
 from PySide6.QtCore import QObject, Slot, Signal, Property, QUrl, QTimer
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
