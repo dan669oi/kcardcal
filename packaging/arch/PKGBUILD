@@ -44,7 +44,10 @@ package_kcardcal() {
     install -Dm644 qml/*.qml "$pkgdir/usr/share/kcardcal/qml/"
 
     install -dm755 "$pkgdir/usr/bin"
-    ln -sf /usr/share/kcardcal/main.py "$pkgdir/usr/bin/kcardcal"
+    install -Dm755 /dev/stdin "$pkgdir/usr/bin/kcardcal" << 'WRAP'
+#!/usr/bin/env bash
+exec /usr/bin/python3 -s /usr/share/kcardcal/main.py "$@"
+WRAP
 
     install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/kcardcal-contacts.desktop" << 'DESK'
 [Desktop Entry]

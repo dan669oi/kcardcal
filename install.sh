@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-echo "=== Installing KCardCal v1.0.4 for KDE Plasma 6 ==="
+echo "=== Installing KCardCal v1.0.6 for KDE Plasma 6 ==="
 sudo apt update
 sudo apt install -y vdirsyncer python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-pyside6.qtqml python3-pyside6.qtquick python3-pyside6.qtquickwidgets qml6-module-org-kde-kirigami qml6-module-org-kde-desktop qml6-module-qtquick-controls qml6-module-qtquick-layouts python3-icalendar python3-dateutil kdeconnect
 
@@ -9,7 +9,8 @@ sudo mkdir -p /opt/kcardcal/qml
 sudo cp main.py backend_parser.py locales.py /opt/kcardcal/
 sudo cp qml/*.qml /opt/kcardcal/qml/
 sudo chmod +x /opt/kcardcal/main.py
-sudo ln -sf /opt/kcardcal/main.py /usr/local/bin/kcardcal
+printf '#!/usr/bin/env bash\nexec /usr/bin/python3 -s /opt/kcardcal/main.py "$@"\n' | sudo tee /usr/local/bin/kcardcal >/dev/null
+sudo chmod +x /usr/local/bin/kcardcal
 
 mkdir -p ~/.local/share/applications
 cat << 'DESK' > ~/.local/share/applications/kcardcal-contacts.desktop
