@@ -11,7 +11,10 @@ from PySide6.QtGui import QAction, QIcon, QKeySequence, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 from PySide6.QtQuickWidgets import QQuickWidget
 from icalendar import Calendar, Event
-from backend_parser import parse_all_contacts, color_for_str, normalize_color, _unfold_vcard
+from backend_parser import (
+    parse_all_contacts, color_for_str, normalize_color,
+    _unfold_vcard, _unescape_vcard_value, _split_unescaped,
+)
 from locales import STRINGS, detect_lang
 
 CONFIG_DIR = Path.home() / ".config/kcardcal"
@@ -127,6 +130,78 @@ def _to_target_tz(dt_naive: datetime, target_tz):
         return dt_naive
     # astimezone() on naive datetime uses local offset for that exact date (handles DST)
     return dt_naive.astimezone().astimezone(target_tz)
+
+def _escape_vcard_value(val: str) -> str:
+    s = (val or "").replace("\r\n", "\n").replace("\r", "\n")
+    return s.replace("\\", "\\\\").replace("\n", "\\n").replace(";", "\\;").replace(",", "\\,")
+
+def _sanitize_vcard_single(val: str) -> str:
+    return re.sub(r"[\r\n]+", " ", (val or "").strip())
+
+def _split_vcard_blocks(raw_text: str):
+    lines = _unfold_vcard(raw_text)
+    blocks = []
+    cur_card, other_buf = None, []
+    for l in lines:
+        lu = l.strip().upper()
+        if lu == "BEGIN:VCARD":
+            if other_buf:
+                non_empty = [x for x in other_buf if x.strip()]
+                if non_empty:
+                    blocks.append(("other", non_empty))
+                other_buf = []
+            cur_card = [l]
+        elif lu == "END:VCARD" and cur_card is not None:
+            cur_card.append(l)
+            blocks.append(("card", cur_card))
+            cur_card = None
+        elif cur_card is not None:
+            cur_card.append(l)
+        else:
+            other_buf.append(l)
+    if cur_card is not None:
+        raise ValueError("Unclosed BEGIN:VCARD block")
+    if other_buf:
+        non_empty = [x for x in other_buf if x.strip()]
+        if non_empty:
+            blocks.append(("other", non_empty))
+    return blocks
+
+def _validate_vcf_bytes(data: bytes):
+    if not data or not data.strip():
+        raise ValueError("Empty vCard data")
+    text = data.decode("utf-8")
+    raw_lines = text.replace("\r\n", "\n").split("\n")
+    if any("\r" in l for l in raw_lines):
+        raise ValueError("vCard contains raw carriage return")
+    unfolded = _unfold_vcard(text)
+    depth, card_count, line_in_card = 0, 0, 0
+    for l in unfolded:
+        if not l.strip():
+            continue
+        lu = l.strip().upper()
+        if lu == "BEGIN:VCARD":
+            if depth != 0:
+                raise ValueError("Nested BEGIN:VCARD")
+            depth = 1
+            card_count += 1
+            line_in_card = 0
+            continue
+        if lu == "END:VCARD":
+            if depth != 1:
+                raise ValueError("Unexpected END:VCARD")
+            depth = 0
+            continue
+        if depth == 1:
+            if line_in_card == 0 and not lu.startswith("VERSION:"):
+                raise ValueError("VERSION must immediately follow BEGIN:VCARD")
+            if ":" not in l:
+                raise ValueError("Invalid vCard line without colon")
+            line_in_card += 1
+    if depth != 0:
+        raise ValueError("Unclosed BEGIN:VCARD")
+    if card_count == 0:
+        raise ValueError("No VCARD block found")
 
 def _fold_vcard_line(line: str, limit: int = 75) -> str:
     raw = line.encode("utf-8")
@@ -349,78 +424,243 @@ class Backend(QObject):
         self._filtered_contacts = res
         self.contactsChanged.emit()
 
-    @Slot(str, str, str, str, str, str, str, str, str, str, str)
-    def saveContact(self, file_path, first_name, last_name, org, title, phone1, phone2, email, street, city, note):
+    @Slot(str, str, str, str, str, str, str, str, str, str, str, str, str, int, result=bool)
+    def saveContact(
+        self, file_path, first_name, last_name, org, title, phone1, phone2,
+        email, street, city, note, expected_uid="", expected_hash="", adr_index=-1
+    ):
         try:
             card_dir = self._contacts_dir / "card" if (self._contacts_dir / "card").is_dir() else self._contacts_dir
-            existing_path = Path(file_path) if (file_path and Path(file_path).exists()) else None
-            fn_val = f"{first_name.strip()} {last_name.strip()}".strip() or org.strip() or phone1.strip()
-            if existing_path:
-                raw_lines = _unfold_vcard(existing_path.read_text(encoding="utf-8", errors="ignore"))
-                kept_lines, old_tels, old_emails, old_adrs, has_uid = [], [], [], [], False
-                old_n = ["", "", "", "", ""]
+            is_edit = bool(file_path and file_path.strip())
+            existing_path = Path(file_path) if is_edit else None
+            if is_edit and not existing_path.exists():
+                raise FileConflictError(self.tr["status_conflict_err"])
+
+            fn_val = (
+                f"{first_name.strip()} {last_name.strip()}".strip()
+                or org.strip()
+                or phone1.strip()
+                or phone2.strip()
+                or email.strip()
+            )
+            now_rev = f"REV:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+
+            disk_hash = ""
+            if is_edit:
+                raw_bytes = existing_path.read_bytes()
+                disk_hash = _file_sha256(raw_bytes)
+                if expected_hash and disk_hash != expected_hash:
+                    raise FileConflictError(self.tr["status_conflict_err"])
+                try:
+                    raw_text = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    self.statusMessage.emit(self.tr["status_vcf_utf8_err"])
+                    return False
+
+                blocks = _split_vcard_blocks(raw_text)
+                uid_target = (expected_uid or "").strip().upper()
+
+                def _card_uid(card_lines):
+                    for cl in card_lines:
+                        if ":" not in cl:
+                            continue
+                        kf, rv = cl.split(":", 1)
+                        kb = kf.split(";")[0].split(".", 1)[-1].upper()
+                        if kb == "UID":
+                            return _unescape_vcard_value(rv).strip().upper()
+                    return ""
+
+                def _is_group_card(card_lines):
+                    return any("X-ADDRESSBOOKSERVER-KIND:GROUP" in cl.upper() for cl in card_lines)
+
+                card_indices = [i for i, (kind, _) in enumerate(blocks) if kind == "card" and not _is_group_card(blocks[i][1])]
+                target_idx = None
+                if uid_target:
+                    for idx in card_indices:
+                        if _card_uid(blocks[idx][1]) == uid_target:
+                            target_idx = idx
+                            break
+                elif len(card_indices) == 1:
+                    target_idx = card_indices[0]
+
+                if target_idx is None:
+                    self.statusMessage.emit(self.tr["status_contact_not_found"])
+                    return False
+
+                raw_lines = blocks[target_idx][1]
+                version_line = "VERSION:3.0"
+                has_uid = False
+                kept_lines, old_tels, old_emails, old_adrs = [], [], [], []
+                old_n_pref, old_n_parts = "N", ["", "", "", "", ""]
+                old_fn_pref, old_title_pref, old_note_pref = "FN", "TITLE", "NOTE"
+                old_org_line, old_org_pref, old_org_joined = "", "ORG", ""
+
                 for l in raw_lines:
-                    if not l.strip() or l.upper() in ("BEGIN:VCARD", "END:VCARD"): continue
-                    kb = l.split(":", 1)[0].split(";")[0].split(".", 1)[-1].upper()
-                    if kb == "UID": has_uid = True; kept_lines.append(l)
+                    lu = l.strip().upper()
+                    if not l.strip() or lu in ("BEGIN:VCARD", "END:VCARD"):
+                        continue
+                    if ":" not in l:
+                        raise ValueError("Invalid vCard line without colon")
+                    kf, rv = l.split(":", 1)
+                    kb = kf.split(";")[0].split(".", 1)[-1].upper()
+                    if kb == "VERSION":
+                        version_line = f"VERSION:{_sanitize_vcard_single(rv)}"
+                    elif kb == "UID":
+                        has_uid = True
+                        kept_lines.append(l)
                     elif kb == "N":
-                        parts = l.split(":", 1)[1].split(";")
-                        old_n = (parts + [""] * 5)[:5]
-                    elif kb in ("FN", "ORG", "TITLE", "NOTE", "PRODID", "REV"): continue
-                    elif kb == "TEL": old_tels.append(l)
-                    elif kb == "EMAIL": old_emails.append(l)
-                    elif kb == "ADR": old_adrs.append(l)
-                    else: kept_lines.append(l)
-                new_lines = ["BEGIN:VCARD"]
-                if not any(x.upper().startswith("VERSION:") for x in kept_lines): new_lines.append("VERSION:3.0")
-                if not has_uid: new_lines.append(f"UID:{existing_path.stem.upper()}")
-                new_lines.extend(kept_lines)
-                new_lines += [f"N:{last_name.strip()};{first_name.strip()};{old_n[2]};{old_n[3]};{old_n[4]}", f"FN:{fn_val}"]
-                if org.strip(): new_lines.append(f"ORG:{org.strip()};")
-                if title.strip(): new_lines.append(f"TITLE:{title.strip()}")
-                if phone1.strip():
-                    p1 = old_tels[0].split(":", 1)[0] if old_tels else "TEL;TYPE=CELL,VOICE,pref"
-                    new_lines.append(f"{p1}:{phone1.strip()}")
-                if phone2.strip():
-                    p2 = old_tels[1].split(":", 1)[0] if len(old_tels) > 1 else "TEL;TYPE=WORK,VOICE"
-                    new_lines.append(f"{p2}:{phone2.strip()}")
-                new_lines.extend(old_tels[2:])
-                if email.strip():
-                    ep = old_emails[0].split(":", 1)[0] if old_emails else "EMAIL;TYPE=INTERNET,pref"
-                    new_lines.append(f"{ep}:{email.strip()}")
-                new_lines.extend(old_emails[1:])
-                if street.strip() or city.strip() or old_adrs:
-                    if old_adrs:
-                        apref, aval = old_adrs[0].split(":", 1)
-                        ap = (aval.split(";") + [""] * 7)[:7]
-                        ap[2], ap[3] = street.strip(), city.strip()
-                        if any(x.strip() for x in ap): new_lines.append(f"{apref}:{';'.join(ap)}")
-                        new_lines.extend(old_adrs[1:])
+                        old_n_pref = kf
+                        parts = _split_unescaped(rv, ";")
+                        old_n_parts = parts + [""] * max(0, 5 - len(parts))
+                    elif kb == "FN":
+                        old_fn_pref = kf
+                    elif kb == "ORG":
+                        old_org_line = l
+                        old_org_pref = kf
+                        org_parts = [_unescape_vcard_value(x).strip() for x in _split_unescaped(rv, ";")]
+                        old_org_joined = " ".join(x for x in org_parts if x)
+                    elif kb == "TITLE":
+                        old_title_pref = kf
+                    elif kb == "NOTE":
+                        old_note_pref = kf
+                    elif kb in ("PRODID", "REV"):
+                        continue
+                    elif kb == "TEL":
+                        old_tels.append((kf, rv))
+                    elif kb == "EMAIL":
+                        old_emails.append((kf, rv))
+                    elif kb == "ADR":
+                        old_adrs.append((kf, rv))
                     else:
-                        new_lines.append(f"ADR;TYPE=HOME,pref:;;{street.strip()};{city.strip()};;;")
-                if note.strip(): new_lines.append("NOTE:" + note.strip().replace("\n", "\\n"))
-                new_lines.append(f"REV:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}")
-                new_lines.append("END:VCARD")
+                        kept_lines.append(l)
+
+                new_card = ["BEGIN:VCARD", version_line]
+                if not has_uid:
+                    new_card.append(f"UID:{_sanitize_vcard_single(existing_path.stem.upper())}")
+                new_card.extend(kept_lines)
+
+                n_tail = old_n_parts[2:]
+                n_out = [_escape_vcard_value(last_name.strip()), _escape_vcard_value(first_name.strip())] + n_tail
+                new_card.append(f"{old_n_pref}:{';'.join(n_out)}")
+                new_card.append(f"{old_fn_pref}:{_escape_vcard_value(fn_val)}")
+
+                # Preserve original ORG subunits/parameters when joined text was not edited
+                if org.strip():
+                    if old_org_line and org.strip() == old_org_joined:
+                        new_card.append(old_org_line)
+                    else:
+                        new_card.append(f"{old_org_pref}:{_escape_vcard_value(org.strip())};")
+
+                if title.strip():
+                    new_card.append(f"{old_title_pref}:{_escape_vcard_value(title.strip())}")
+
+                # Keep TEL/EMAIL slots bound to their original indices so TYPE and itemN. stay intact
+                def _emit_indexed(old_items, edits, defaults):
+                    out = []
+                    for i, new_val in enumerate(edits):
+                        nv = new_val.strip()
+                        if not nv:
+                            continue
+                        if i < len(old_items):
+                            pref, orig_rv = old_items[i]
+                            if _unescape_vcard_value(orig_rv).strip() == nv:
+                                out.append(f"{pref}:{orig_rv}")
+                            else:
+                                out.append(f"{pref}:{_sanitize_vcard_single(nv)}")
+                        else:
+                            out.append(f"{defaults[i]}:{_sanitize_vcard_single(nv)}")
+                    if len(old_items) > len(edits):
+                        for pref, orig_rv in old_items[len(edits):]:
+                            out.append(f"{pref}:{orig_rv}")
+                    return out
+
+                new_card.extend(_emit_indexed(old_tels, [phone1, phone2], ["TEL;TYPE=CELL,VOICE,pref", "TEL;TYPE=WORK,VOICE"]))
+                new_card.extend(_emit_indexed(old_emails, [email], ["EMAIL;TYPE=INTERNET,pref"]))
+
+                st_val, ci_val = street.strip(), city.strip()
+                if 0 <= adr_index < len(old_adrs):
+                    for i, (apref, aval) in enumerate(old_adrs):
+                        if i != adr_index:
+                            new_card.append(f"{apref}:{aval}")
+                            continue
+                        ap = _split_unescaped(aval, ";")
+                        if len(ap) < 7:
+                            ap.extend([""] * (7 - len(ap)))
+                        if _unescape_vcard_value(ap[2]).strip() != st_val:
+                            ap[2] = _escape_vcard_value(st_val)
+                        if _unescape_vcard_value(ap[3]).strip() != ci_val:
+                            ap[3] = _escape_vcard_value(ci_val)
+                        if any(_unescape_vcard_value(x).strip() for x in ap):
+                            new_card.append(f"{apref}:{';'.join(ap)}")
+                else:
+                    for apref, aval in old_adrs:
+                        new_card.append(f"{apref}:{aval}")
+                    if st_val or ci_val:
+                        new_card.append(f"ADR;TYPE=HOME,pref:;;{_escape_vcard_value(st_val)};{_escape_vcard_value(ci_val)};;;")
+
+                if note.strip():
+                    new_card.append(f"{old_note_pref}:{_escape_vcard_value(note.strip())}")
+                new_card.append(now_rev)
+                new_card.append("END:VCARD")
+
+                blocks[target_idx] = ("card", new_card)
+                out_lines = []
+                for _, blk_lines in blocks:
+                    out_lines.extend(blk_lines)
                 out = existing_path
+                write_expected_hash = disk_hash
+                require_existing = True
             else:
                 uid = str(uuid.uuid4()).upper()
-                new_lines = ["BEGIN:VCARD", "VERSION:3.0", "PRODID:-//KCardCal//KDE Plasma 6//EN", f"UID:{uid}", f"N:{last_name.strip()};{first_name.strip()};;;", f"FN:{fn_val}"]
-                if org.strip(): new_lines.append(f"ORG:{org.strip()};")
-                if title.strip(): new_lines.append(f"TITLE:{title.strip()}")
-                if phone1.strip(): new_lines.append(f"TEL;TYPE=CELL,VOICE,pref:{phone1.strip()}")
-                if phone2.strip(): new_lines.append(f"TEL;TYPE=WORK,VOICE:{phone2.strip()}")
-                if email.strip(): new_lines.append(f"EMAIL;TYPE=INTERNET,pref:{email.strip()}")
-                if street.strip() or city.strip(): new_lines.append(f"ADR;TYPE=HOME,pref:;;{street.strip()};{city.strip()};;;")
-                if note.strip(): new_lines.append("NOTE:" + note.strip().replace("\n", "\\n"))
-                new_lines.append(f"REV:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}")
-                new_lines.append("END:VCARD")
+                out_lines = [
+                    "BEGIN:VCARD",
+                    "VERSION:3.0",
+                    "PRODID:-//KCardCal//KDE Plasma 6//EN",
+                    f"UID:{uid}",
+                    f"N:{_escape_vcard_value(last_name.strip())};{_escape_vcard_value(first_name.strip())};;;",
+                    f"FN:{_escape_vcard_value(fn_val)}",
+                ]
+                if org.strip():
+                    out_lines.append(f"ORG:{_escape_vcard_value(org.strip())};")
+                if title.strip():
+                    out_lines.append(f"TITLE:{_escape_vcard_value(title.strip())}")
+                if phone1.strip():
+                    out_lines.append(f"TEL;TYPE=CELL,VOICE,pref:{_sanitize_vcard_single(phone1)}")
+                if phone2.strip():
+                    out_lines.append(f"TEL;TYPE=WORK,VOICE:{_sanitize_vcard_single(phone2)}")
+                if email.strip():
+                    out_lines.append(f"EMAIL;TYPE=INTERNET,pref:{_sanitize_vcard_single(email)}")
+                if street.strip() or city.strip():
+                    out_lines.append(f"ADR;TYPE=HOME,pref:;;{_escape_vcard_value(street.strip())};{_escape_vcard_value(city.strip())};;;")
+                if note.strip():
+                    out_lines.append(f"NOTE:{_escape_vcard_value(note.strip())}")
+                out_lines.append(now_rev)
+                out_lines.append("END:VCARD")
                 out = card_dir / f"{uid}.vcf"
-            _atomic_write_bytes(out, ("\r\n".join([_fold_vcard_line(l) for l in new_lines]) + "\r\n").encode("utf-8"))
+                write_expected_hash = ""
+                require_existing = False
+
+            payload = ("\r\n".join(_fold_vcard_line(l) for l in out_lines) + "\r\n").encode("utf-8")
+            _atomic_write_bytes(
+                out,
+                payload,
+                validator=_validate_vcf_bytes,
+                expected_hash=write_expected_hash,
+                require_existing=require_existing,
+            )
             self.reload_contacts()
             self.triggerSync()
             self.statusMessage.emit(self.tr["status_contact_saved"])
+            return True
+        except FileConflictError:
+            self.statusMessage.emit(self.tr["status_conflict_err"])
+            return False
+        except OSError as e:
+            self.statusMessage.emit(self.tr["status_backup_err"] if "backup" in str(e).lower() else self.tr["status_save_err"].format(err=e))
+            return False
         except Exception as e:
             self.statusMessage.emit(self.tr["status_save_err"].format(err=e))
+            return False
 
     @Slot(str)
     def deleteContact(self, file_path):

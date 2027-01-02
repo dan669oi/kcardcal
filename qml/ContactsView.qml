@@ -11,9 +11,15 @@ Rectangle {
     property var selectedContact: backend.contacts.length > 0 ? backend.contacts[0] : null
     property bool editMode: false
     property string editFile: ""
+    property string editUid: ""
+    property string editFileHash: ""
+    property int editAdrIndex: -1
 
     function startEdit(c) {
         editFile = c ? c.file : "";
+        editUid = c ? (c.uid || "") : "";
+        editFileHash = c ? (c.fileHash || "") : "";
+        editAdrIndex = (c && c.adrIndex !== undefined) ? c.adrIndex : -1;
         fLast.text = c ? c.lastName : "";
         fFirst.text = c ? c.firstName : "";
         fOrg.text = c ? c.org : "";
@@ -25,6 +31,25 @@ Rectangle {
         fCity.text = c ? c.city : "";
         fNote.text = c ? c.note : "";
         editMode = true;
+    }
+
+    Connections {
+        target: backend
+        function onContactsChanged() {
+            var list = backend.contacts;
+            if (!root.selectedContact) {
+                root.selectedContact = list.length > 0 ? list[0] : null;
+                return;
+            }
+            var curFile = root.selectedContact.file;
+            var curUid = root.selectedContact.uid || "";
+            for (var i = 0; i < list.length; i++) {
+                if (list[i].file === curFile && (!curUid || (list[i].uid || "") === curUid)) {
+                    root.selectedContact = list[i];
+                    return;
+                }
+            }
+        }
     }
 
     RowLayout {
@@ -180,8 +205,12 @@ Rectangle {
                         text: backend.tr.btn_save
                         highlighted: true
                         onClicked: {
-                            backend.saveContact(root.editFile, fFirst.text, fLast.text, fOrg.text, fTitle.text, fPhone1.text, fPhone2.text, fEmail.text, fStreet.text, fCity.text, fNote.text);
-                            root.editMode = false;
+                            var ok = backend.saveContact(
+                                root.editFile, fFirst.text, fLast.text, fOrg.text, fTitle.text,
+                                fPhone1.text, fPhone2.text, fEmail.text, fStreet.text, fCity.text, fNote.text,
+                                root.editUid, root.editFileHash, root.editAdrIndex
+                            );
+                            if (ok) root.editMode = false;
                         }
                     }
                 }
