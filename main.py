@@ -6,7 +6,7 @@ for _qp in ("/usr/lib64/qt6/qml", "/usr/lib/qt6/qml", "/usr/lib/x86_64-linux-gnu
     if os.path.isdir(_qp) and _qp not in os.environ.get("QML_IMPORT_PATH", ""):
         os.environ["QML_IMPORT_PATH"] = (os.environ.get("QML_IMPORT_PATH", "") + ":" + _qp).strip(":")
 
-from PySide6.QtCore import QObject, Slot, Signal, Property, QUrl, QTimer
+from PySide6.QtCore import QObject, Slot, Signal, Property, QUrl, QTimer, QProcess
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 from PySide6.QtQuickWidgets import QQuickWidget
@@ -50,10 +50,25 @@ DEFAULT_CFG = {
     }
 }
 
+def _sync_lock_file() -> Path:
+    return Path.home() / ".local/share/vdirsyncer/sync.lock"
+
+def _validate_json_bytes(data: bytes):
+    json.loads(data.decode("utf-8"))
+
+def _validate_color_bytes(data: bytes):
+    text = data.decode("utf-8").strip()
+    if not normalize_color(text):
+        raise ValueError(f"Invalid color: {text!r}")
+
 def load_config():
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     if not CONFIG_FILE.exists():
-        CONFIG_FILE.write_text(json.dumps(DEFAULT_CFG, indent=2, ensure_ascii=False), encoding="utf-8")
+        _atomic_write_bytes(
+            CONFIG_FILE,
+            json.dumps(DEFAULT_CFG, indent=2, ensure_ascii=False).encode("utf-8"),
+            validator=_validate_json_bytes,
+        )
         return DEFAULT_CFG.copy()
     try:
         loaded = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
@@ -70,8 +85,8 @@ def load_config():
         return DEFAULT_CFG.copy()
 
 def save_config(cfg):
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    payload = json.dumps(cfg, indent=2, ensure_ascii=False).encode("utf-8")
+    _atomic_write_bytes(CONFIG_FILE, payload, validator=_validate_json_bytes)
 
 def _backup_file(target_path: Path, required: bool = False) -> bool:
     if not target_path or not target_path.exists():
@@ -284,6 +299,17 @@ class Backend(QObject):
         self._all_contacts, self._filtered_contacts, self._categories = list(), list(), list()
         self._events, self._calendars_meta = list(), list()
         self._kdeconnect_device_id = ""
+        self._sync_proc = None
+        self._sync_pending = False
+        self._sync_retries = 0
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.setInterval(800)
+        self._sync_timer.timeout.connect(self._start_sync_process)
+        self._sync_retry_timer = QTimer(self)
+        self._sync_retry_timer.setSingleShot(True)
+        self._sync_retry_timer.setInterval(2500)
+        self._sync_retry_timer.timeout.connect(self._start_sync_process)
         if self._mode == "contacts":
             self.reload_contacts()
             QTimer.singleShot(50, lambda: setattr(self, "_kdeconnect_device_id", self._detect_kdeconnect_device()))
@@ -314,11 +340,68 @@ class Backend(QObject):
         except Exception:
             return ""
 
+    def _reload_active_mode(self):
+        if self._mode == "contacts":
+            self.reload_contacts()
+        elif self._mode == "calendar":
+            self.reload_events()
+
     @Slot()
     def triggerSync(self):
+        # Coalesce rapid edits into one sync; queue a follow-up if one is already running
+        self._sync_pending = True
+        if self._sync_proc is not None and self._sync_proc.state() != QProcess.NotRunning:
+            return
+        self._sync_retry_timer.stop()
+        self._sync_timer.start()
+
+    def _start_sync_process(self):
+        if self._sync_proc is not None and self._sync_proc.state() != QProcess.NotRunning:
+            self._sync_pending = True
+            return
+        self._sync_pending = False
+        lock_file = _sync_lock_file()
+        lock_file.parent.mkdir(parents=True, exist_ok=True)
+        proc = QProcess(self)
+        proc.setProcessChannelMode(QProcess.MergedChannels)
+        proc.finished.connect(self._on_sync_finished)
+        proc.errorOccurred.connect(self._on_sync_error)
+        self._sync_proc = proc
         self.statusMessage.emit(self.tr["status_syncing"])
-        subprocess.Popen(["sh", "-c", "vdirsyncer sync"])
-        QTimer.singleShot(4500, self.reload_contacts if self._mode == "contacts" else self.reload_events)
+        flock_bin = shutil.which("flock") or "/usr/bin/flock"
+        vdir_bin = shutil.which("vdirsyncer") or "/usr/bin/vdirsyncer"
+        if os.path.exists(flock_bin):
+            # Exit 75 means another vdirsyncer instance (e.g. systemd timer) holds the lock
+            proc.start(flock_bin, ["-n", "-E", "75", str(lock_file), vdir_bin, "sync"])
+        else:
+            proc.start(vdir_bin, ["sync"])
+
+    def _on_sync_error(self, _err):
+        proc = self._sync_proc
+        if proc is not None and proc.state() == QProcess.NotRunning:
+            self._sync_proc = None
+            proc.deleteLater()
+            self.statusMessage.emit(self.tr["status_sync_err"])
+
+    def _on_sync_finished(self, exit_code, exit_status):
+        proc = self._sync_proc
+        self._sync_proc = None
+        if proc is not None:
+            proc.deleteLater()
+        if exit_code == 75:
+            self.statusMessage.emit(self.tr["status_sync_busy"])
+            if self._sync_retries < 3:
+                self._sync_retries += 1
+                self._sync_retry_timer.start()
+            return
+        self._sync_retries = 0
+        self._reload_active_mode()
+        if exit_status == QProcess.NormalExit and exit_code == 0:
+            self.statusMessage.emit(self.tr["status_sync_done"])
+        else:
+            self.statusMessage.emit(self.tr["status_sync_err"])
+        if self._sync_pending:
+            self._sync_timer.start()
 
     @Slot(str)
     def copyText(self, text):
@@ -340,6 +423,8 @@ class Backend(QObject):
             vdir_data = Path.home() / ".local/share/vdirsyncer"
             (vdir_data / "status").mkdir(parents=True, exist_ok=True)
 
+            lock_file = _sync_lock_file()
+            lock_file.parent.mkdir(parents=True, exist_ok=True)
             if provider == "google":
                 cid = email.strip()
                 csec = secret_or_pass.strip()
@@ -347,13 +432,13 @@ class Backend(QObject):
                 cfg_txt = (
                     f'[general]\nstatus_path = "{vdir_data}/status/"\n\n'
                     f'[pair sync_contacts]\na = "contacts_local"\nb = "contacts_remote"\n'
-                    f'collections = ["from a", "from b"]\nconflict_resolution = "b wins"\n'
+                    f'collections = ["from a", "from b"]\nconflict_resolution = "a wins"\n'
                     f'metadata = ["displayname"]\n\n'
                     f'[storage contacts_local]\ntype = "filesystem"\npath = "{self._contacts_dir}/"\nfileext = ".vcf"\n\n'
                     f'[storage contacts_remote]\ntype = "google_contacts"\ntoken_file = "{tok_file}"\n'
                     f'client_id = "{cid}"\nclient_secret = "{csec}"\n\n'
                     f'[pair sync_calendars]\na = "calendars_local"\nb = "calendars_remote"\n'
-                    f'collections = ["from a", "from b"]\nconflict_resolution = "b wins"\n'
+                    f'collections = ["from a", "from b"]\nconflict_resolution = "a wins"\n'
                     f'metadata = ["color", "displayname"]\n\n'
                     f'[storage calendars_local]\ntype = "filesystem"\npath = "{self._calendars_dir}/"\nfileext = ".ics"\n\n'
                     f'[storage calendars_remote]\ntype = "google_calendar"\ntoken_file = "{tok_file}"\n'
@@ -368,13 +453,13 @@ class Backend(QObject):
                 cfg_txt = (
                     f'[general]\nstatus_path = "{vdir_data}/status/"\n\n'
                     f'[pair sync_contacts]\na = "contacts_local"\nb = "contacts_remote"\n'
-                    f'collections = ["from a", "from b"]\nconflict_resolution = "b wins"\n'
+                    f'collections = ["from a", "from b"]\nconflict_resolution = "a wins"\n'
                     f'metadata = ["displayname"]\n\n'
                     f'[storage contacts_local]\ntype = "filesystem"\npath = "{self._contacts_dir}/"\nfileext = ".vcf"\n\n'
                     f'[storage contacts_remote]\ntype = "carddav"\nurl = "{card_url}"\n'
                     f'username = "{email.strip()}"\npassword.fetch = ["command", "cat", "{pw_file}"]\n\n'
                     f'[pair sync_calendars]\na = "calendars_local"\nb = "calendars_remote"\n'
-                    f'collections = ["from a", "from b"]\nconflict_resolution = "b wins"\n'
+                    f'collections = ["from a", "from b"]\nconflict_resolution = "a wins"\n'
                     f'metadata = ["color", "displayname"]\n\n'
                     f'[storage calendars_local]\ntype = "filesystem"\npath = "{self._calendars_dir}/"\nfileext = ".ics"\n\n'
                     f'[storage calendars_remote]\ntype = "caldav"\nurl = "{cal_url}"\n'
@@ -384,7 +469,12 @@ class Backend(QObject):
             VDIR_CONFIG.write_text(cfg_txt, encoding="utf-8")
             sd = Path.home() / ".config/systemd/user"
             sd.mkdir(parents=True, exist_ok=True)
-            (sd / "vdirsyncer.service").write_text("[Unit]\nDescription=Sync CardDAV/CalDAV\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/vdirsyncer sync\n")
+            (sd / "vdirsyncer.service").write_text(
+                f"[Unit]\nDescription=Sync CardDAV/CalDAV\n\n[Service]\nType=oneshot\n"
+                f"SuccessExitStatus=75\n"
+                f"ExecStart=/usr/bin/flock -n -E 75 {lock_file} /usr/bin/vdirsyncer sync\n",
+                encoding="utf-8",
+            )
             (sd / "vdirsyncer.timer").write_text("[Unit]\nDescription=Run vdirsyncer every 5m\n\n[Timer]\nOnBootSec=1m\nOnUnitActiveSec=5m\nAccuracySec=1m\n\n[Install]\nWantedBy=timers.target\n")
 
             def _worker():
@@ -392,7 +482,7 @@ class Backend(QObject):
                     subprocess.run(["sh", "-c", "systemctl --user daemon-reload && systemctl --user enable --now vdirsyncer.timer"], timeout=10)
                     disc_timeout = 180 if provider == "google" else 60
                     r1 = subprocess.run(["sh", "-c", "yes | vdirsyncer discover"], capture_output=True, text=True, timeout=disc_timeout)
-                    r2 = subprocess.run(["vdirsyncer", "sync"], capture_output=True, text=True, timeout=180)
+                    r2 = subprocess.run(["flock", "-w", "60", str(lock_file), "vdirsyncer", "sync"], capture_output=True, text=True, timeout=180)
                     if r2.returncode == 0:
                         self.setupFinished.emit(True, self.tr["status_sync_done"])
                     else:
@@ -695,14 +785,16 @@ class Backend(QObject):
     @Slot(str, str)
     def setCalendarColor(self, cal_id, hex_color):
         norm = normalize_color(hex_color)
-        if not cal_id or not norm:
+        if not cal_id or not norm or "/" in cal_id or "\\" in cal_id or cal_id in (".", ".."):
             return
-        cal_dir = self._calendars_dir / cal_id
-        if cal_dir.is_dir():
+        cal_root = self._calendars_dir.resolve()
+        cal_dir = (self._calendars_dir / cal_id).resolve()
+        if cal_dir.parent == cal_root and cal_dir.is_dir():
             try:
-                (cal_dir / "color").write_text(norm + "\n", encoding="utf-8")
-            except Exception:
-                pass
+                _atomic_write_bytes(cal_dir / "color", (norm + "\n").encode("utf-8"), validator=_validate_color_bytes)
+            except Exception as e:
+                self.statusMessage.emit(self.tr["status_save_err"].format(err=e))
+                return
         self._cfg.setdefault("calendar_colors", {})[cal_id.lower()] = norm
         save_config(self._cfg)
         self.reload_events()
