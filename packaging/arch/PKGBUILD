@@ -77,28 +77,6 @@ Categories=Office;Calendar;Qt;KDE;
 MimeType=x-scheme-handler/kcardcal;text/calendar;application/ics;
 StartupWMClass=kcardcal-calendar
 DESK
-
-    install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/vdirsyncer.service" << 'UNIT'
-[Unit]
-Description=Synchronize calendars and contacts with vdirsyncer
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/vdirsyncer sync
-UNIT
-
-    install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/vdirsyncer.timer" << 'UNIT'
-[Unit]
-Description=Run vdirsyncer every 5 minutes
-
-[Timer]
-OnBootSec=1m
-OnUnitActiveSec=5m
-AccuracySec=1m
-
-[Install]
-WantedBy=timers.target
-UNIT
 }
 
 package_kcardcal-plasma-plugin() {
