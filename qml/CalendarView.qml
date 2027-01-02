@@ -12,6 +12,9 @@ Rectangle {
     property real hourHeight: 68
 
     property string selFile: ""
+    property string selUid: ""
+    property string selRecurrenceId: ""
+    property string selFileHash: ""
     property string selCalId: ""
     property string selSummary: ""
     property string selDate: ""
@@ -83,7 +86,7 @@ Rectangle {
     }
 
     function selectNew(dateStr, timeStr) {
-        selFile = "";
+        selFile = ""; selUid = ""; selRecurrenceId = ""; selFileHash = "";
         selCalId = backend.calendarsMeta.length > 0 ? backend.calendarsMeta[0].id : "home";
         selSummary = ""; selDate = displayDateFromIso(dateStr); selTime = timeStr;
         selDuration = "60"; selLocation = ""; selDesc = ""; selExplicitColor = "";
@@ -92,9 +95,10 @@ Rectangle {
     }
 
     function selectEvent(ev) {
-        selFile = ev.file; selCalId = ev.calId; selSummary = ev.summary;
+        selFile = ev.file; selUid = ev.uid || ""; selRecurrenceId = ev.recurrenceId || ""; selFileHash = ev.fileHash || "";
+        selCalId = ev.calId; selSummary = ev.summary;
         selDate = displayDateFromIso(ev.dateIso); selTime = ev.startHm;
-        selDuration = String(Math.round(ev.durationH * 60));
+        selDuration = String(ev.durationMins !== undefined ? ev.durationMins : Math.round(ev.durationH * 60));
         selLocation = ev.location; selDesc = ev.description;
         selExplicitColor = ev.explicitColor || "";
         inspectorOpen = true;
@@ -247,8 +251,8 @@ Rectangle {
                     icon.name: "document-save"; text: backend.tr.btn_save; highlighted: true
                     onClicked: {
                         if (sumField.text.trim() !== "") {
-                            backend.saveEvent(root.selFile, calSelect.currentValue, sumField.text, dateField.text, timeField.text, durField.text, locField.text, descField.text, root.selExplicitColor);
-                            root.inspectorOpen = false;
+                            var ok = backend.saveEvent(root.selFile, calSelect.currentValue || "", sumField.text, dateField.text, timeField.text, durField.text, locField.text, descField.text, root.selExplicitColor, root.selRecurrenceId, root.selUid, root.selFileHash);
+                            if (ok) root.inspectorOpen = false;
                         }
                     }
                 }

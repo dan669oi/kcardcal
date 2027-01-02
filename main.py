@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import sys, os, uuid, json, shutil, subprocess, argparse, threading
+import sys, os, re, uuid, json, shutil, hashlib, subprocess, argparse, threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 for _qp in ("/usr/lib64/qt6/qml", "/usr/lib/qt6/qml", "/usr/lib/x86_64-linux-gnu/qt6/qml", "/usr/lib/aarch64-linux-gnu/qt6/qml"):
@@ -70,16 +70,63 @@ def save_config(cfg):
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
 
-def _backup_file(target_path: Path):
+def _backup_file(target_path: Path, required: bool = False) -> bool:
     if not target_path or not target_path.exists():
-        return
+        return True
     try:
         day_dir = Path.home() / ".local/share/kcardcal/backups" / datetime.now().strftime("%Y-%m-%d")
         day_dir.mkdir(parents=True, exist_ok=True)
         ts = datetime.now().strftime("%H%M%S_%f")
         shutil.copy2(target_path, day_dir / f"{target_path.stem}_{ts}{target_path.suffix}")
+        return True
     except Exception:
-        pass
+        if required:
+            raise
+        return False
+
+def _file_sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+def _safe_filename_stem(raw_uid: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw_uid or "").strip()).strip("._")
+    if not cleaned or cleaned in (".", ".."):
+        return str(uuid.uuid4())
+    return cleaned[:120]
+
+def _fsync_dir(dir_path: Path):
+    dir_fd = os.open(str(dir_path), os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+class FileConflictError(RuntimeError):
+    pass
+
+def _validate_ics_bytes(data: bytes):
+    if not data or not data.strip():
+        raise ValueError("Empty iCalendar data")
+    parsed = Calendar.from_ical(data)
+    vevents = list(parsed.walk("VEVENT"))
+    if not vevents:
+        raise ValueError("No VEVENT component found")
+    for ev in vevents:
+        if "dtstart" not in ev:
+            raise ValueError("VEVENT is missing DTSTART")
+        if "dtend" in ev and "duration" in ev:
+            raise ValueError("VEVENT has both DTEND and DURATION")
+        if "dtend" in ev:
+            ds, de = ev["dtstart"].dt, ev["dtend"].dt
+            if isinstance(ds, datetime) != isinstance(de, datetime):
+                raise ValueError("DTSTART and DTEND type mismatch")
+            if de < ds:
+                raise ValueError("DTEND precedes DTSTART")
+
+def _to_target_tz(dt_naive: datetime, target_tz):
+    if target_tz is None:
+        return dt_naive
+    # astimezone() on naive datetime uses local offset for that exact date (handles DST)
+    return dt_naive.astimezone().astimezone(target_tz)
 
 def _fold_vcard_line(line: str, limit: int = 75) -> str:
     raw = line.encode("utf-8")
@@ -97,12 +144,47 @@ def _fold_vcard_line(line: str, limit: int = 75) -> str:
         chunks.append(cur.decode("utf-8"))
     return "\r\n".join(chunks)
 
-def _atomic_write_bytes(target_path: Path, data: bytes):
-    _backup_file(target_path)
+def _atomic_write_bytes(
+    target_path: Path,
+    data: bytes,
+    validator=None,
+    expected_hash: str = "",
+    expected_mtime_ns=None,
+    require_existing: bool = False,
+):
+    exists_now = target_path.exists()
+    if require_existing and not exists_now:
+        raise FileConflictError("Target file no longer exists")
+    if exists_now and (expected_hash or expected_mtime_ns is not None):
+        st = target_path.stat()
+        cur_hash = _file_sha256(target_path.read_bytes())
+        if expected_hash and cur_hash != expected_hash:
+            raise FileConflictError("Target file content changed on disk")
+        if not expected_hash and expected_mtime_ns is not None and st.st_mtime_ns != expected_mtime_ns:
+            raise FileConflictError("Target file mtime changed on disk")
+
+    if validator is not None:
+        validator(data)
+
     target_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target_path.with_suffix(target_path.suffix + f".{uuid.uuid4().hex}.tmp")
-    tmp_path.write_bytes(data)
-    os.replace(tmp_path, target_path)
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if validator is not None:
+            validator(tmp_path.read_bytes())
+        if exists_now:
+            _backup_file(target_path, required=True)
+        os.replace(tmp_path, target_path)
+        _fsync_dir(target_path.parent)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
 
 class Backend(QObject):
     contactsChanged = Signal()
@@ -427,93 +509,146 @@ class Backend(QObject):
         self._calendars_meta = meta_list
         self.calendarsMetaChanged.emit()
 
-        from datetime import timezone
         from dateutil.rrule import rrulestr
         now_y = datetime.now().year
         win_start, win_end = datetime(now_y - 1, 1, 1), datetime(now_y + 1, 12, 31, 23, 59, 59)
 
-        def _pdt(raw):
-            val = raw.split(":", 1)[-1].strip()
-            if len(val) == 8 and val.isdigit():
-                return datetime.strptime(val, "%Y%m%d").date(), True
-            utc = val.endswith("Z")
-            dt = datetime.strptime(val.rstrip("Z")[:15], "%Y%m%dT%H%M%S")
-            return (dt.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None) if utc else dt), False
+        def _rec_id_key(prop):
+            if prop is None:
+                return ""
+            return prop.to_ical().decode("utf-8", errors="replace").strip()
 
-        def _unesc(v):
-            return v.replace("\\n", "\n").replace("\\,", ",").replace("\\;", ";")
+        def _to_local_naive(val):
+            if isinstance(val, datetime):
+                if val.tzinfo is not None:
+                    return val.astimezone().replace(tzinfo=None), False
+                return val, False
+            return datetime.combine(val, datetime.min.time()), True
 
         ev_list = list()
         for ics_path in self._calendars_dir.rglob("*.ics"):
             try:
-                raw = ics_path.read_text(encoding="utf-8", errors="ignore").replace("\r\n ", "").replace("\n ", "")
-                cal_id = ics_path.parent.name
-                c_info = meta_map.get(cal_id, {"name": cal_id, "color": "#2980b9"})
-                in_ev, flds, ex_dates = False, {}, set()
-                for line in raw.splitlines():
-                    if line == "BEGIN:VEVENT":
-                        in_ev, flds, ex_dates = True, {}, set()
-                    elif line == "END:VEVENT" and in_ev:
-                        in_ev = False
-                        if "DTSTART" not in flds: continue
-                        dtstart, all_day = _pdt(flds["DTSTART"])
-                        dtend, _ = _pdt(flds["DTEND"]) if "DTEND" in flds else (dtstart, all_day)
-                        base_dt = datetime.combine(dtstart, datetime.min.time()) if all_day else dtstart
-                        delta = (datetime.combine(dtend, datetime.min.time()) - base_dt) if all_day else (dtend - base_dt)
-                        occs = [base_dt]
-                        if "RRULE" in flds:
-                            try:
-                                rule = rrulestr(flds["RRULE"], dtstart=base_dt, ignoretz=True)
-                                occs = [o for o in rule.between(win_start, win_end, inc=True) if o.date() not in ex_dates]
-                            except Exception:
-                                occs = [base_dt]
-
-                        summary_txt = _unesc(flds.get("SUMMARY", self.tr["untitled_event"]))
-                        ev_color, explicit_tag = self._resolve_event_color(flds.get("COLOR", ""), summary_txt, c_info["color"])
-
-                        for occ in occs:
-                            occ_end = occ + delta
-                            if all_day:
-                                d_iso, s_hm, e_hm, s_h, dur_h = occ.strftime("%Y-%m-%d"), "00:00", "23:59", 0.0, 1.0
-                            else:
-                                d_iso, s_hm, e_hm = occ.strftime("%Y-%m-%d"), occ.strftime("%H:%M"), occ_end.strftime("%H:%M")
-                                s_h = occ.hour + occ.minute / 60.0
-                                dur_h = max(0.5, delta.total_seconds() / 3600.0)
-                            ev_list.append({
-                                "file": str(ics_path), "uid": flds.get("UID", Path(ics_path).stem),
-                                "calId": cal_id,
-                                "calName": c_info["name"],
-                                "color": ev_color,
-                                "explicitColor": explicit_tag,
-                                "summary": summary_txt,
-                                "dateIso": d_iso,
-                                "startHm": s_hm,
-                                "endHm": e_hm,
-                                "startHour": s_h,
-                                "durationH": dur_h,
-                                "allDay": all_day,
-                                "description": _unesc(flds.get("DESCRIPTION", "")),
-                                "location": _unesc(flds.get("LOCATION", ""))
-                            })
-                    elif in_ev and ":" in line:
-                        k, v = line.split(":", 1)
-                        k0 = k.split(";", 1)[0].upper()
-                        if k0 == "EXDATE":
-                            for part in v.split(","):
-                                ed, _ = _pdt(part)
-                                ex_dates.add(ed.date() if isinstance(ed, datetime) else ed)
-                        else:
-                            flds[k0] = v
+                raw_bytes = ics_path.read_bytes()
+                file_hash = _file_sha256(raw_bytes)
+                file_mtime_ns = str(ics_path.stat().st_mtime_ns)
+                cal = Calendar.from_ical(raw_bytes)
             except Exception:
                 continue
+
+            cal_id = ics_path.parent.name
+            c_info = meta_map.get(cal_id, {"name": cal_id, "color": "#2980b9"})
+            vevents = list(cal.walk("VEVENT"))
+
+            # Track RECURRENCE-ID overrides per UID so master RRULE doesn't duplicate them
+            overrides_by_uid = {}
+            for ev in vevents:
+                rid = ev.get("recurrence-id")
+                if rid is not None:
+                    ev_uid = str(ev.get("uid", ics_path.stem))
+                    rid_dt, rid_all_day = _to_local_naive(rid.dt)
+                    overrides_by_uid.setdefault(ev_uid, set()).add(rid_dt.date() if rid_all_day else rid_dt)
+
+            for ev in vevents:
+                try:
+                    dtstart_prop = ev.get("dtstart")
+                    if dtstart_prop is None:
+                        continue
+                    base_dt, all_day = _to_local_naive(dtstart_prop.dt)
+                    if "dtend" in ev:
+                        end_dt, _ = _to_local_naive(ev["dtend"].dt)
+                        delta = end_dt - base_dt
+                    elif "duration" in ev:
+                        dur_val = ev["duration"].dt
+                        delta = dur_val if isinstance(dur_val, timedelta) else timedelta(days=1 if all_day else 0)
+                    else:
+                        delta = timedelta(days=1) if all_day else timedelta(0)
+
+                    if all_day:
+                        delta_mins = max(1440, int(round(delta.total_seconds() / 60.0)))
+                    else:
+                        delta_mins = max(1, int(round(delta.total_seconds() / 60.0)))
+
+                    ev_uid = str(ev.get("uid", ics_path.stem))
+                    rec_id_str = _rec_id_key(ev.get("recurrence-id"))
+                    has_rrule = "rrule" in ev
+
+                    ex_dates = set()
+                    exdate_raw = ev.get("exdate")
+                    if exdate_raw is not None:
+                        ex_list = exdate_raw if isinstance(exdate_raw, list) else [exdate_raw]
+                        for ex_item in ex_list:
+                            for ex_val in getattr(ex_item, "dts", []):
+                                ex_dt, _ = _to_local_naive(ex_val.dt)
+                                ex_dates.add(ex_dt.date())
+
+                    occs = [base_dt]
+                    if has_rrule and not rec_id_str:
+                        try:
+                            rrule_str = ev["rrule"].to_ical().decode("utf-8")
+                            rule = rrulestr(rrule_str, dtstart=base_dt, ignoretz=True)
+                            uid_overrides = overrides_by_uid.get(ev_uid, set())
+                            occs = [
+                                o for o in rule.between(win_start, win_end, inc=True)
+                                if o.date() not in ex_dates and (o.date() if all_day else o) not in uid_overrides
+                            ]
+                        except Exception:
+                            occs = [base_dt]
+
+                    summary_txt = str(ev.get("summary", self.tr["untitled_event"]))
+                    desc_txt = str(ev.get("description", ""))
+                    loc_txt = str(ev.get("location", ""))
+                    raw_color = str(ev.get("color", ""))
+                    ev_color, explicit_tag = self._resolve_event_color(raw_color, summary_txt, c_info["color"])
+
+                    for occ in occs:
+                        occ_end = occ + delta
+                        if all_day:
+                            d_iso, s_hm, e_hm, s_h, dur_h = occ.strftime("%Y-%m-%d"), "00:00", "23:59", 0.0, 1.0
+                        else:
+                            d_iso, s_hm, e_hm = occ.strftime("%Y-%m-%d"), occ.strftime("%H:%M"), occ_end.strftime("%H:%M")
+                            s_h = occ.hour + occ.minute / 60.0
+                            dur_h = max(0.5, delta.total_seconds() / 3600.0)
+                        ev_list.append({
+                            "file": str(ics_path),
+                            "uid": ev_uid,
+                            "recurrenceId": rec_id_str,
+                            "hasRrule": has_rrule,
+                            "fileHash": file_hash,
+                            "fileMtimeNs": file_mtime_ns,
+                            "calId": cal_id,
+                            "calName": c_info["name"],
+                            "color": ev_color,
+                            "explicitColor": explicit_tag,
+                            "summary": summary_txt,
+                            "dateIso": d_iso,
+                            "startHm": s_hm,
+                            "endHm": e_hm,
+                            "startHour": s_h,
+                            "durationH": dur_h,
+                            "durationMins": delta_mins,
+                            "allDay": all_day,
+                            "description": desc_txt,
+                            "location": loc_txt
+                        })
+                except Exception:
+                    continue
         ev_list.sort(key=lambda x: (x["dateIso"], x["startHm"]))
         self._events = ev_list
         self.eventsChanged.emit()
 
-    @Slot(str, str, str, str, str, str, str, str, str)
-    def saveEvent(self, file_path, cal_id, summary, date_str, time_str, duration_mins, location, desc, event_color):
+    @Slot(str, str, str, str, str, str, str, str, str, str, str, str, result=bool)
+    def saveEvent(
+        self, file_path, cal_id, summary, date_str, time_str, duration_mins,
+        location, desc, event_color, recurrence_id="", expected_uid="", expected_hash=""
+    ):
         try:
-            target_dir = self._calendars_dir / cal_id if (self._calendars_dir / cal_id).is_dir() else self._calendars_dir
+            cal_root = self._calendars_dir.resolve()
+            if not cal_id or "/" in cal_id or "\\" in cal_id or cal_id in (".", ".."):
+                raise ValueError(self.tr["status_invalid_cal"])
+            target_dir = (self._calendars_dir / cal_id).resolve()
+            if target_dir.parent != cal_root or not target_dir.is_dir():
+                raise ValueError(self.tr["status_invalid_cal"])
+
             ds = date_str.strip()
             d_only = None
             for fmt in ("%d. %m. %Y", "%d.%m.%Y", "%d/%m/%Y", "%Y-%m-%d"):
@@ -522,66 +657,157 @@ class Backend(QObject):
                     break
                 except ValueError:
                     pass
-            if d_only is None: raise ValueError(self.tr["status_invalid_date"].format(date=ds))
+            if d_only is None:
+                raise ValueError(self.tr["status_invalid_date"].format(date=ds))
             t_only = datetime.strptime(time_str.strip(), "%H:%M")
-            dt_start = d_only.replace(hour=t_only.hour, minute=t_only.minute)
-            dt_end = dt_start + timedelta(minutes=int(duration_mins or 60))
 
-            existing_path = Path(file_path) if (file_path and Path(file_path).exists()) else None
-            cal, event = None, None
-            if existing_path:
+            try:
+                dur_m = int(str(duration_mins).strip())
+            except Exception:
+                raise ValueError(self.tr["status_invalid_duration"])
+            if dur_m <= 0:
+                raise ValueError(self.tr["status_invalid_duration"])
+
+            dt_start_naive = d_only.replace(hour=t_only.hour, minute=t_only.minute)
+            dt_end_naive = dt_start_naive + timedelta(minutes=dur_m)
+
+            is_edit = bool(file_path and file_path.strip())
+            existing_path = Path(file_path) if is_edit else None
+            if is_edit and not existing_path.exists():
+                raise FileConflictError(self.tr["status_conflict_err"])
+
+            disk_hash = ""
+            if is_edit:
+                raw_bytes = existing_path.read_bytes()
+                disk_hash = _file_sha256(raw_bytes)
+                if expected_hash and disk_hash != expected_hash:
+                    raise FileConflictError(self.tr["status_conflict_err"])
                 try:
-                    cal = Calendar.from_ical(existing_path.read_bytes())
-                    event = next((c for c in cal.walk("VEVENT")), None)
-                except Exception:
-                    cal = None
-            if cal is None or event is None:
+                    cal = Calendar.from_ical(raw_bytes)
+                except Exception as parse_err:
+                    self.statusMessage.emit(self.tr["status_parse_err"].format(err=parse_err))
+                    return False
+
+                vevents = list(cal.walk("VEVENT"))
+                rec_id_target = (recurrence_id or "").strip()
+                uid_target = (expected_uid or "").strip()
+
+                def _rid_str(ev):
+                    p = ev.get("recurrence-id")
+                    return p.to_ical().decode("utf-8", errors="replace").strip() if p is not None else ""
+
+                event = None
+                if rec_id_target:
+                    for ev in vevents:
+                        if _rid_str(ev) == rec_id_target and (not uid_target or str(ev.get("uid", "")) == uid_target):
+                            event = ev
+                            break
+                else:
+                    candidates = [
+                        ev for ev in vevents
+                        if not _rid_str(ev) and (not uid_target or str(ev.get("uid", "")) == uid_target)
+                    ]
+                    if len(candidates) == 1:
+                        event = candidates[0]
+                    elif not candidates and len(vevents) == 1 and not uid_target:
+                        event = vevents[0]
+
+                if event is None:
+                    self.statusMessage.emit(self.tr["status_event_not_found"])
+                    return False
+                uid = str(event.get("uid", existing_path.stem))
+            else:
                 cal = Calendar()
                 cal.add("prodid", "-//KCardCal//KDE Plasma 6//EN")
                 cal.add("version", "2.0")
                 event = Event()
-                uid = Path(file_path).stem if file_path else str(uuid.uuid4())
+                uid = str(uuid.uuid4())
                 event.add("uid", uid)
                 cal.add_component(event)
-            else:
-                uid = str(event.get("uid", existing_path.stem))
 
             old_dtstart = event.get("dtstart")
             was_all_day = old_dtstart is not None and not isinstance(old_dtstart.dt, datetime)
+            orig_tz = old_dtstart.dt.tzinfo if (old_dtstart is not None and isinstance(old_dtstart.dt, datetime)) else None
+            orig_tzid = old_dtstart.params.get("TZID") if (old_dtstart is not None and hasattr(old_dtstart, "params")) else None
+
             if "rrule" in event and old_dtstart is not None:
                 orig_dt = old_dtstart.dt
                 if isinstance(orig_dt, datetime):
-                    dt_start = orig_dt.replace(hour=t_only.hour, minute=t_only.minute)
-                    dt_end = dt_start + timedelta(minutes=int(duration_mins or 60))
+                    local_orig = orig_dt.astimezone().replace(tzinfo=None) if orig_dt.tzinfo is not None else orig_dt
+                    dt_start_naive = local_orig.replace(hour=t_only.hour, minute=t_only.minute)
+                    dt_end_naive = dt_start_naive + timedelta(minutes=dur_m)
                 else:
                     d_only = datetime.combine(orig_dt, datetime.min.time())
-            for prop in ("summary", "dtstart", "dtend", "dtstamp", "location", "description", "color"):
-                if prop in event: del event[prop]
+
+            for prop in ("summary", "dtstart", "dtend", "duration", "dtstamp", "location", "description", "color"):
+                if prop in event:
+                    del event[prop]
 
             event.add("summary", summary)
             if was_all_day and t_only.hour == 0 and t_only.minute == 0:
-                days = max(1, round(int(duration_mins or 1440) / 1440))
+                days = max(1, round(dur_m / 1440))
                 event.add("dtstart", d_only.date())
                 event.add("dtend", d_only.date() + timedelta(days=days))
             else:
-                event.add("dtstart", dt_start)
-                event.add("dtend", dt_end)
-            event.add("dtstamp", datetime.now(timezone.utc))
-            if location.strip(): event.add("location", location.strip())
-            if desc.strip(): event.add("description", desc.strip())
-            norm_ev_col = normalize_color(event_color)
-            if norm_ev_col: event.add("color", norm_ev_col)
+                dt_start_out = _to_target_tz(dt_start_naive, orig_tz)
+                dt_end_out = _to_target_tz(dt_end_naive, orig_tz)
+                event.add("dtstart", dt_start_out)
+                event.add("dtend", dt_end_out)
+                if orig_tzid and orig_tz != timezone.utc:
+                    if "TZID" not in event["dtstart"].params:
+                        event["dtstart"].params["TZID"] = orig_tzid
+                    if "TZID" not in event["dtend"].params:
+                        event["dtend"].params["TZID"] = orig_tzid
 
-            out_file = existing_path if (existing_path and existing_path.parent == target_dir) else (target_dir / f"{uid}.ics")
-            _atomic_write_bytes(out_file, cal.to_ical())
-            if existing_path and existing_path != out_file and existing_path.exists():
-                _backup_file(existing_path)
+            event.add("dtstamp", datetime.now(timezone.utc))
+            if location.strip():
+                event.add("location", location.strip())
+            if desc.strip():
+                event.add("description", desc.strip())
+            norm_ev_col = normalize_color(event_color)
+            if norm_ev_col:
+                event.add("color", norm_ev_col)
+
+            if is_edit and existing_path.parent.resolve() == target_dir:
+                out_file = existing_path
+                write_expected_hash = disk_hash
+                require_existing = True
+            else:
+                safe_name = _safe_filename_stem(uid)
+                out_file = target_dir / f"{safe_name}.ics"
+                if out_file.resolve().parent != target_dir:
+                    raise ValueError(self.tr["status_invalid_cal"])
+                write_expected_hash = ""
+                require_existing = False
+
+            payload = cal.to_ical()
+            _atomic_write_bytes(
+                out_file,
+                payload,
+                validator=_validate_ics_bytes,
+                expected_hash=write_expected_hash,
+                require_existing=require_existing,
+            )
+            if is_edit and existing_path.resolve() != out_file.resolve() and existing_path.exists():
+                cur_src_hash = _file_sha256(existing_path.read_bytes())
+                if cur_src_hash != disk_hash:
+                    raise FileConflictError(self.tr["status_conflict_err"])
+                _backup_file(existing_path, required=True)
                 existing_path.unlink()
+                _fsync_dir(existing_path.parent)
             self.reload_events()
             self.triggerSync()
             self.statusMessage.emit(self.tr["status_event_saved"])
+            return True
+        except FileConflictError:
+            self.statusMessage.emit(self.tr["status_conflict_err"])
+            return False
+        except OSError as e:
+            self.statusMessage.emit(self.tr["status_backup_err"] if "backup" in str(e).lower() else self.tr["status_save_err"].format(err=e))
+            return False
         except Exception as e:
             self.statusMessage.emit(self.tr["status_save_err"].format(err=e))
+            return False
 
     @Slot(str)
     def deleteEvent(self, file_path):
