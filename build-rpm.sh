@@ -26,7 +26,6 @@ Fast PySide6/Kirigami contacts and calendar suite synced via vdirsyncer
 mkdir -p %{buildroot}/opt/kcardcal/qml
 mkdir -p %{buildroot}/usr/bin
 mkdir -p %{buildroot}/usr/share/applications
-mkdir -p %{buildroot}/usr/lib/systemd/user
 
 cp %{_sourcedir}/main.py %{_sourcedir}/backend_parser.py %{_sourcedir}/locales.py %{buildroot}/opt/kcardcal/
 cp %{_sourcedir}/qml/*.qml %{buildroot}/opt/kcardcal/qml/
@@ -66,28 +65,6 @@ MimeType=x-scheme-handler/kcardcal;text/calendar;application/ics;
 StartupWMClass=kcardcal-calendar
 DESK2
 
-cat << 'UNIT1' > %{buildroot}/usr/lib/systemd/user/vdirsyncer.service
-[Unit]
-Description=Synchronize calendars and contacts with vdirsyncer
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/vdirsyncer sync
-UNIT1
-
-cat << 'UNIT2' > %{buildroot}/usr/lib/systemd/user/vdirsyncer.timer
-[Unit]
-Description=Run vdirsyncer every 5 minutes
-
-[Timer]
-OnBootSec=1m
-OnUnitActiveSec=5m
-AccuracySec=1m
-
-[Install]
-WantedBy=timers.target
-UNIT2
-
 %post
 update-desktop-database /usr/share/applications 2>/dev/null || true
 kbuildsycoca6 2>/dev/null || true
@@ -97,8 +74,6 @@ kbuildsycoca6 2>/dev/null || true
 /opt/kcardcal
 /usr/share/applications/kcardcal-contacts.desktop
 /usr/share/applications/kcardcal-calendar.desktop
-/usr/lib/systemd/user/vdirsyncer.service
-/usr/lib/systemd/user/vdirsyncer.timer
 EOF
 
 mkdir -p "$TOPDIR/SOURCES/qml"

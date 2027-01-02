@@ -9,7 +9,6 @@ rm -rf pkg_root
 mkdir -p pkg_root/opt/kcardcal/qml \
          pkg_root/usr/bin \
          pkg_root/usr/share/applications \
-         pkg_root/usr/lib/systemd/user \
          pkg_root/DEBIAN
 
 cp main.py backend_parser.py locales.py pkg_root/opt/kcardcal/
@@ -49,28 +48,6 @@ Categories=Office;Calendar;Qt;KDE;
 MimeType=x-scheme-handler/kcardcal;text/calendar;application/ics;
 StartupWMClass=kcardcal-calendar
 DESK
-
-cat << 'UNIT' > pkg_root/usr/lib/systemd/user/vdirsyncer.service
-[Unit]
-Description=Synchronize calendars and contacts with vdirsyncer
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/vdirsyncer sync
-UNIT
-
-cat << 'UNIT' > pkg_root/usr/lib/systemd/user/vdirsyncer.timer
-[Unit]
-Description=Run vdirsyncer every 5 minutes
-
-[Timer]
-OnBootSec=1m
-OnUnitActiveSec=5m
-AccuracySec=1m
-
-[Install]
-WantedBy=timers.target
-UNIT
 
 cat << CTRL > pkg_root/DEBIAN/control
 Package: $PKG_NAME
